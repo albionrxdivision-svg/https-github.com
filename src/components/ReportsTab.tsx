@@ -272,13 +272,13 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
   };
 
   return (
-    <div>
-      <div className="rounded-xl border border-[#1E3352] bg-[#0E1B2E] overflow-hidden divide-y divide-[#1E3352]">
+    <div className="w-full">
+      <div className="w-full rounded-xl border border-[#1E3352] bg-[#0E1B2E] overflow-hidden divide-y divide-[#1E3352]">
         {/* Compact Reports Header with Pop-up Switcher & Action Exports */}
-        <section className="no-print px-4 py-3.5 sm:px-5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#243B5E] bg-[#091322] shrink-0">
+        <section className="no-print px-3 py-2 sm:px-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#243B5E] bg-[#091322] shrink-0">
                 <activeCategoryMeta.Icon className="h-4 w-4 text-[#00D4FF]" />
               </div>
               <h2 className="truncate text-sm sm:text-base font-bold text-[#F8FBFF]">
@@ -286,12 +286,12 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
               </h2>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
               {selectedCategory === 'sales_sheet' && (
                 <button
                   type="button"
                   onClick={() => onNavigate('settings', 'sales_upload')}
-                  className="rounded-lg bg-[#00D4FF] px-3.5 py-2 text-xs font-semibold text-[#061325] hover:bg-[#38E1FF] min-h-[38px] cursor-pointer"
+                  className="rounded-lg bg-[#00D4FF] px-3 py-1.5 text-xs font-semibold text-[#061325] hover:bg-[#38E1FF] min-h-[34px] cursor-pointer"
                 >
                   + Add / Import Excel Sales
                 </button>
@@ -299,7 +299,7 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
               <button
                 type="button"
                 onClick={onOpenReportsPopup}
-                className="inline-flex items-center gap-2 rounded-lg border border-[#243B5E] bg-[#091322] px-3.5 py-2 text-xs font-semibold text-[#00D4FF] hover:border-[#00D4FF]/60 hover:bg-[#13243C] min-h-[38px] cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#243B5E] bg-[#091322] px-3 py-1.5 text-xs font-semibold text-[#00D4FF] hover:border-[#00D4FF]/60 hover:bg-[#13243C] min-h-[34px] cursor-pointer"
               >
                 <BarChart3 className="h-3.5 w-3.5" />
                 <span>Reports Menu</span>
@@ -307,7 +307,7 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
               <button
                 type="button"
                 onClick={() => downloadDepotReportPng(selectedMonth, netSummary, allScopedItems)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#243B5E] bg-[#091322] px-3 py-2 text-xs font-medium text-[#F8FBFF] hover:bg-[#13243C] min-h-[38px] cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#243B5E] bg-[#091322] px-2.5 py-1.5 text-xs font-medium text-[#F8FBFF] hover:bg-[#13243C] min-h-[34px] cursor-pointer"
               >
                 <ImageDown className="h-3.5 w-3.5 text-[#00D4FF]" />
                 <span>PNG</span>
@@ -315,7 +315,7 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
               <button
                 type="button"
                 onClick={handleExportSalesCsv}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#243B5E] bg-[#091322] px-3 py-2 text-xs font-medium text-[#F8FBFF] hover:bg-[#13243C] min-h-[38px] cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#243B5E] bg-[#091322] px-2.5 py-1.5 text-xs font-medium text-[#F8FBFF] hover:bg-[#13243C] min-h-[34px] cursor-pointer"
               >
                 <Download className="h-3.5 w-3.5 text-[#34F59B]" />
                 <span>CSV</span>
@@ -323,7 +323,7 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
               <button
                 type="button"
                 onClick={() => window.print()}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#243B5E] bg-[#091322] px-3 py-2 text-xs font-medium text-[#F8FBFF] hover:bg-[#13243C] min-h-[38px] cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#243B5E] bg-[#091322] px-2.5 py-1.5 text-xs font-medium text-[#F8FBFF] hover:bg-[#13243C] min-h-[34px] cursor-pointer"
               >
                 <Printer className="h-3.5 w-3.5 text-[#9CB3D1]" />
                 <span>Print PDF</span>

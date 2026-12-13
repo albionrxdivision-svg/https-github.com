@@ -1,22 +1,4 @@
-export type TxType = 'income' | 'expense';
-export type AccountType = 'cash' | 'mobile_bank' | 'bank';
-export type TakaJomaStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
-export type PaymentChannel = 'BKASH' | 'NAGAD' | 'ROCKET' | 'BANK';
 export type PortalTab = 'home' | 'ledger' | 'reports' | 'accounts' | 'settings';
-export type ReportScope = 'selected_month' | 'all_time';
-
-export type ReportCategory =
-  | 'monthly'
-  | 'mpo_wise'
-  | 'asm_depot_wise'
-  | 'asm_name_wise'
-  | 'am_wise'
-  | 'region_wise'
-  | 'da_commission'
-  | 'sales_sheet';
-
-export type AsmNameScope = 'depot_team' | 'asm_direct';
-export type AreaManagerRoleFilter = 'ALL' | 'RSM' | 'RSC' | 'AM';
 
 export type SettingsSubPage =
   | 'main'
@@ -31,10 +13,41 @@ export type SettingsSubPage =
   | 'backup_restore'
   | 'security';
 
+export type ReportCategory =
+  | 'monthly'
+  | 'mpo_wise'
+  | 'asm_depot_wise'
+  | 'asm_name_wise'
+  | 'am_wise'
+  | 'region_wise'
+  | 'da_commission'
+  | 'sales_sheet';
+
+export type ReportScope = 'selected_month' | 'all_time';
+export type AsmNameScope = 'depot_team' | 'asm_direct';
+export type AreaManagerRoleFilter = 'ALL' | 'RSM' | 'RSC' | 'AM';
+
+export type TxType = 'income' | 'expense';
+export type AccountType = 'cash' | 'mobile_bank' | 'bank';
+export type TakaJomaStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
+export type PaymentChannel = 'BKASH' | 'NAGAD' | 'ROCKET' | 'BANK';
+
+export interface OnlinePaymentAccount {
+  id: string;
+  channel: PaymentChannel;
+  accountNumber: string;
+  accountType: string;
+  isEnabled: boolean;
+}
+
+export interface OnlinePaymentConfig {
+  isOnlinePaymentEnabled: boolean;
+  accounts: OnlinePaymentAccount[];
+}
+
 export interface HisabTransaction {
   id: string;
   userId?: string;
-  ownerScope?: string;
   type: TxType;
   amount: number;
   category: string;
@@ -48,21 +61,23 @@ export interface Member {
   id: string;
   name: string;
   designation: string;
-  market?: string;
   phone: string;
   depot: string;
   code: string;
   area: string;
+  market?: string;
   role?: string;
+  joiningDate?: string;
   zone?: string;
   active?: boolean;
   isActive?: boolean;
   createdAtMs?: number;
+  passwordHash?: string;
+  isDefaultPassword?: boolean;
   email?: string;
   address?: string;
-  joiningDate?: string;
   salesAmount?: number;
-  memberCategory?: 'sales' | 'distribution' | string;
+  memberCategory?: string;
 }
 
 export interface MemberTakaJoma {
@@ -76,9 +91,9 @@ export interface MemberTakaJoma {
   bankName: string;
   amount: number;
   date: string;
-  note?: string;
+  note: string;
   slipHash?: string;
-  submittedByRole?: 'ADMIN' | 'MEMBER' | string;
+  submittedByRole?: string;
   createdAtMs?: number;
   approvalStatus: TakaJomaStatus;
   reviewedAtMs?: number;
@@ -99,19 +114,6 @@ export interface MonthlySalesRecord {
   updatedAtMs?: number;
 }
 
-export interface OnlinePaymentAccount {
-  id: string;
-  channel: PaymentChannel;
-  accountNumber: string;
-  accountType: string;
-  isEnabled: boolean;
-}
-
-export interface OnlinePaymentConfig {
-  isOnlinePaymentEnabled: boolean;
-  accounts: OnlinePaymentAccount[];
-}
-
 export interface AdminAuthConfig {
   loginId: string;
   passwordHash: string;
@@ -128,38 +130,6 @@ export interface DepotAppState {
   adminAuth: AdminAuthConfig;
 }
 
-export interface BankDirectoryItem {
-  bnName: string;
-  enName: string;
-  shortCode: string;
-  isMobileBanking?: boolean;
-  searchAliases?: string;
-  category: 'CASH' | 'MFS' | 'BANK';
-}
-
-export interface MemberSalesDuesSummary {
-  memberId: string;
-  name: string;
-  code: string;
-  depot: string;
-  area: string;
-  designation: string;
-  phone: string;
-  isActive: boolean;
-  memberCategory: string;
-  uploadedTpSales: number;
-  uploadedTpPlusVat: number;
-  manualSales: number;
-  totalSales: number;
-  approvedJoma: number;
-  pendingJoma: number;
-  rejectedJoma: number;
-  dues: number;
-  advance: number;
-  approvedCount: number;
-  pendingCount: number;
-}
-
 export interface DepotNetSummary {
   totalDeposits: number;
   pendingDeposits: number;
@@ -170,52 +140,25 @@ export interface DepotNetSummary {
   salesRecordCount: number;
 }
 
-export interface DaMpoCommissionRow {
-  member: Member;
-  tpSales: number;
-  tpPlusVatSales: number;
-  twoPercentAmount: number;
-}
-
-export interface DaAreaCommissionSummary {
-  daMember: Member;
+export interface MemberSalesDuesSummary {
+  memberId: string;
+  code: string;
+  name: string;
+  designation: string;
   area: string;
-  mpoRows: DaMpoCommissionRow[];
-  totalMpoTpSales: number;
-  totalMpoTpPlusVatSales: number;
-  totalTwoPercentCommission: number;
-}
-
-export interface AccountChannelTotal {
-  label: string;
-  accountType: AccountType;
-  txCount: number;
-  income: number;
-  expense: number;
-  balance: number;
-}
-
-export interface AccountTypeSummary {
-  accountType: AccountType;
-  label: string;
-  txCount: number;
-  income: number;
-  expense: number;
-  balance: number;
-}
-
-export interface AccountsBreakdownSummary {
-  cashSummary: AccountTypeSummary;
-  mobileBankSummary: AccountTypeSummary;
-  bankSummary: AccountTypeSummary;
-  mobileBankChannels: AccountChannelTotal[];
-  bankWiseChannels: AccountChannelTotal[];
-  paymentMethodTotals: AccountChannelTotal[];
-  totalAllBanksOnly: number;
-  totalMobileAndBanks: number;
-  totalIncome: number;
-  totalExpense: number;
-  grandTotalBalance: number;
+  depot: string;
+  uploadedTpSales: number;
+  uploadedSales: number;
+  manualSales: number;
+  totalSales: number;
+  approvedJoma: number;
+  pendingJoma: number;
+  rejectedJoma: number;
+  approvedCount: number;
+  pendingCount: number;
+  dues: number;
+  advance: number;
+  collectionPercent: number;
 }
 
 export interface GroupedReportRow {
@@ -257,12 +200,59 @@ export interface DayWiseDepositSummary {
   entries: MemberTakaJoma[];
 }
 
+export interface DaMpoCommissionRow {
+  member: Member;
+  tpSales: number;
+  tpPlusVatSales: number;
+  twoPercentAmount: number;
+}
+
+export interface DaAreaCommissionSummary {
+  daMember: Member;
+  area: string;
+  mpoRows: DaMpoCommissionRow[];
+  totalMpoTpSales: number;
+  totalMpoTpPlusVatSales: number;
+  totalTwoPercentCommission: number;
+}
+
+export interface AccountTypeSummary {
+  accountType: AccountType;
+  txCount: number;
+  income: number;
+  expense: number;
+  balance: number;
+}
+
+export interface AccountChannelTotal {
+  label: string;
+  accountType: AccountType;
+  txCount: number;
+  income: number;
+  expense: number;
+  balance: number;
+}
+
+export interface AccountsBreakdownSummary {
+  cashSummary: AccountTypeSummary;
+  mobileBankSummary: AccountTypeSummary;
+  bankSummary: AccountTypeSummary;
+  mobileBankChannels: AccountChannelTotal[];
+  bankWiseChannels: AccountChannelTotal[];
+  paymentMethodTotals: AccountChannelTotal[];
+  totalAllBanksOnly: number;
+  totalMobileAndBanks: number;
+  totalIncome: number;
+  totalExpense: number;
+  grandTotalBalance: number;
+}
+
 export type VoiceAgentId = 'nadia' | 'farhana' | 'sumaiya' | 'nusrat';
 export type CallQueueStatus = 'PENDING' | 'CALLED' | 'ANSWERED' | 'SKIPPED';
 
 export interface VoiceCallCenterPrefs {
   autoScheduleEnabled: boolean;
-  enabledDays: number[]; // 0=Sun .. 6=Sat
+  enabledDays: number[];
   scheduledHour: number;
   scheduledMinute: number;
   selectedVoice: VoiceAgentId;

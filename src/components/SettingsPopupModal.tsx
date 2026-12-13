@@ -65,7 +65,7 @@ export function buildSettingsMenuItems(
     {
       id: 'online_payment',
       label: 'Online Payment',
-      subtitle: 'bKash, Nagad, Rocket & Bank accounts',
+      subtitle: 'Cash, Nagad, Bkash, IBBL & Transfer',
       badge: appState.onlinePaymentConfig.isOnlinePaymentEnabled ? 'ON' : 'OFF',
       Icon: Wallet,
     },
@@ -144,27 +144,30 @@ export const SettingsPopupModal: React.FC<SettingsPopupModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="Settings Menu"
-      className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+      className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 sm:p-4 backdrop-blur-sm"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-2xl max-h-[88dvh] flex flex-col rounded-2xl border border-[#1E3352] bg-[#0B1628] shadow-2xl overflow-hidden"
+        className="w-full max-w-lg max-h-[86dvh] flex flex-col rounded-xl border border-[#1E3352] bg-[#0B1628] shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Popup Header */}
-        <div className="flex items-center justify-between gap-4 border-b border-[#1D3252] px-5 py-4 shrink-0">
-          <h2 className="text-base font-bold text-[#F8FBFF]">Settings</h2>
+        {/* Slim Popup Header matching Reports & TopBar proportions */}
+        <div className="flex h-[48px] items-center justify-between gap-3 border-b border-[#1D3252] bg-[#070E1A] px-3.5 shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <h2 className="text-sm font-bold text-[#F8FBFF]">Settings</h2>
+            <span className="truncate text-[11px] text-[#738BA8]">· Depot Configuration</span>
+          </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close Settings menu"
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#243B5E] bg-[#091322] text-[#9CB3D1] hover:text-[#F8FBFF] hover:border-[#00D4FF]/60 cursor-pointer"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[#243B5E] bg-[#091322] text-[#9CB3D1] hover:text-[#F8FBFF] hover:border-[#00D4FF]/60 cursor-pointer"
           >
-            <X className="h-4 w-4" />
+            <X className="h-3.5 w-3.5" />
           </button>
         </div>
 
-        {/* Popup Options Flush List */}
+        {/* Slim Flush Options List matching ReportsPopupModal */}
         <div className="overflow-y-auto divide-y divide-[#1E3352] bg-[#091322]">
           {menuItems.map((item) => {
             const Icon = item.Icon;
@@ -174,23 +177,23 @@ export const SettingsPopupModal: React.FC<SettingsPopupModalProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => onSelectSubPage(item.id)}
-                className={`flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors min-h-[54px] cursor-pointer ${
+                className={`flex w-full items-center justify-between gap-3 px-3.5 py-2 text-left transition-colors min-h-[42px] cursor-pointer ${
                   isSelected
-                    ? 'bg-[#132642] text-[#F8FBFF]'
+                    ? 'bg-[#132642] text-[#00D4FF]'
                     : 'hover:bg-[#0F1E34] text-[#F8FBFF]'
                 }`}
               >
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#243B5E] bg-[#0E1B2E] shrink-0">
-                    <Icon className="h-4 w-4 text-[#00D4FF]" />
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="flex h-7 w-7 items-center justify-center rounded-md border border-[#243B5E] bg-[#0E1B2E] shrink-0">
+                    <Icon className="h-3.5 w-3.5 text-[#00D4FF]" />
                   </div>
-                  <p className="truncate text-sm font-medium text-[#F8FBFF]">{item.label}</p>
+                  <p className="truncate text-xs sm:text-sm font-medium">{item.label}</p>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
-                  <span className="font-mono-num text-xs font-semibold text-[#9CB3D1]">
+                  <span className="font-mono-num text-[11px] font-semibold text-[#738BA8]">
                     {item.badge}
                   </span>
-                  <ChevronRight className="h-4 w-4 text-[#657D9D]" />
+                  <ChevronRight className="h-3.5 w-3.5 text-[#657D9D]" />
                 </div>
               </button>
             );

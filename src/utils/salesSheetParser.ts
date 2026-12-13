@@ -1,8 +1,8 @@
-import JSZip from 'jszip';
 import { Member, MonthlySalesRecord } from '../types/depot';
-import { sanitizeId } from './depotCalculators';
+import { isDistributionMember } from './depotCalculators';
+import { readXlsxRows } from './memberSheetParser';
 
-const BANGLA_DIGITS: Record<string, string> = {
+const BANGLA_DIGIT_MAP: Record<string, string> = {
   '০': '0',
   '১': '1',
   '২': '2',
@@ -15,319 +15,252 @@ const BANGLA_DIGITS: Record<string, string> = {
   '৯': '9',
 };
 
-function normalizeDigits(raw: string): string {
-  return raw.replace(/[০-৯]/g, (ch) => BANGLA_DIGITS[ch] ?? ch);
+function parseAmount(raw: string | undefined): number | null {
+  if (!raw || !raw.trim()) return null;
+  let normalized = '';
+  for (const ch of raw.trim()) {
+    if (ch in BANGLA_DIGIT_MAP) normalized += BANGLA_DIGIT_MAP[ch];
+    else if ((ch >= '0' && ch <= '9') || ch === '.' || ch === '-') normalized += ch;
+  }
+  if (!normalized || normalized === '-' || normalized === '.') return null;
+  const num = Number.parseFloat(normalized);
+  if (!Number.isFinite(num) || num < 0) return null;
+  return num;
 }
 
-function parseAmount(raw: string): number {
-  const cleaned = normalizeDigits(raw || '')
-    .replace(/৳|BDT|TK|,/gi, '')
-    .replace(/\s+/g, '')
-    .trim();
-  const num = Number.parseFloat(cleaned);
-  return Number.isFinite(num) ? Math.max(0, num) : 0;
+function escapeCsvCell(val: string): string {
+  return `"${String(val || '').replaceAll('"', '""')}"`;
 }
 
-function splitDelimitedRow(line: string, delimiter: string): string[] {
-  const out: string[] = [];
-  let cur = '';
+export function buildSampleSalesCsv(members: Member[]): string {
+  const header = 'code,name,TP sales,TP+VAT sales';
+  const salesMembers = members.filter((m) => !isDistributionMember(m));
+  if (salesMembers.length === 0) {
+    return `\uFEFF${header}\n"C-101","Rafiqul Islam","50000","57500"\n"C-102","Karim Ahmed","35000","40250"\n`;
+  }
+  const rows = salesMembers.map((m) =>
+    [m.code || '', m.name, '0', '0'].map(escapeCsvCell).join(',')
+  );
+  return `\uFEFF${header}\n${rows.join('\n')}\n`;
+}
+
+export function buildSalesCsv(
+  records: MonthlySalesRecord[],
+  members?: Member[]
+): string {
+  const memberByCode = new Map<string, Member>();
+  (members || []).forEach((m) => {
+    if (m.code) memberByCode.set(m.code.trim().toLowerCase(), m);
+  });
+
+  const header = 'code,name,TP sales,TP+VAT sales';
+  const rows = records.map((r) => {
+    const matched = r.code ? memberByCode.get(r.code.trim().toLowerCase()) : undefined;
+    return [
+      r.code || '',
+      r.name || matched?.name || '',
+      String(r.tpSales || 0),
+      String(r.tpPlusVat || 0),
+    ]
+      .map(escapeCsvCell)
+      .join(',');
+  });
+  return `\uFEFF${header}\n${rows.join('\n')}\n`;
+}
+
+function splitLogicalLines(text: string): string[] {
+  const result: string[] = [];
+  let current = '';
   let inQuotes = false;
-  for (let i = 0; i < line.length; i++) {
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === '"') {
+      inQuotes = !inQuotes;
+      current += ch;
+    } else if ((ch === '\n' || ch === '\r') && !inQuotes) {
+      if (ch === '\r' && text[i + 1] === '\n') i += 1;
+      if (current.trim()) result.push(current);
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  if (current.trim()) result.push(current);
+  return result;
+}
+
+function detectDelimiter(sampleLine: string): string {
+  let inQuotes = false;
+  let commas = 0;
+  let tabs = 0;
+  let semis = 0;
+  for (const ch of sampleLine) {
+    if (ch === '"') inQuotes = !inQuotes;
+    else if (!inQuotes && ch === ',') commas += 1;
+    else if (!inQuotes && ch === '\t') tabs += 1;
+    else if (!inQuotes && ch === ';') semis += 1;
+  }
+  if (tabs >= commas && tabs >= semis && tabs > 0) return '\t';
+  if (semis > commas && semis > tabs) return ';';
+  return ',';
+}
+
+function parseDelimitedRow(line: string, delimiter: string): string[] {
+  const cells: string[] = [];
+  let current = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i += 1) {
     const ch = line[i];
     if (ch === '"') {
       if (inQuotes && line[i + 1] === '"') {
-        cur += '"';
-        i++;
+        current += '"';
+        i += 1;
       } else {
         inQuotes = !inQuotes;
       }
     } else if (ch === delimiter && !inQuotes) {
-      out.push(cur.trim());
-      cur = '';
+      cells.push(current.trim());
+      current = '';
     } else {
-      cur += ch;
+      current += ch;
     }
   }
-  out.push(cur.trim());
-  return out;
+  cells.push(current.trim());
+  return cells;
 }
 
-function detectDelimiter(headerLine: string): string {
-  const commaCount = (headerLine.match(/,/g) || []).length;
-  const tabCount = (headerLine.match(/\t/g) || []).length;
-  const semiCount = (headerLine.match(/;/g) || []).length;
-  if (tabCount >= commaCount && tabCount >= semiCount && tabCount > 0) return '\t';
-  if (semiCount > commaCount && semiCount > 0) return ';';
-  return ',';
-}
+function mapRowsToSales(rows: string[][], yearMonth: string): MonthlySalesRecord[] {
+  const nonEmpty = rows.filter((r) => r.some((c) => c.trim() !== ''));
+  if (nonEmpty.length === 0) throw new Error('No sales rows found.');
 
-function mapTableRowsToRecords(rows: string[][], yearMonth: string): MonthlySalesRecord[] {
-  const nonEmpty = rows.filter((r) => r.some((cell) => cell.trim().length > 0));
-  if (nonEmpty.length === 0) {
-    throw new Error('No rows found in the sales sheet.');
-  }
+  const headerNorms = nonEmpty[0].map((c) =>
+    c.trim().toLowerCase().replace(/[_-\s]/g, '')
+  );
 
-  let headerIdx = -1;
-  let codeCol = -1;
-  let nameCol = -1;
-  let desigCol = -1;
-  let areaCol = -1;
-  let marketCol = -1;
-  let zoneCol = -1;
-  let tpCol = -1;
-  let tpVatCol = -1;
+  let codeIdx = -1;
+  let nameIdx = -1;
+  let tpSalesIdx = -1;
+  let tpVatIdx = -1;
+  let desigIdx = -1;
+  let areaIdx = -1;
+  let marketIdx = -1;
+  let zoneIdx = -1;
 
-  for (let i = 0; i < Math.min(nonEmpty.length, 6); i++) {
-    const cols = nonEmpty[i].map((c) => c.trim().toLowerCase().replace(/\s+/g, ' '));
-    const foundCode = cols.findIndex(
-      (c) => /^(code|mpo code|id|emp code|employee code)$/.test(c) || c.includes('code')
-    );
-    const foundName = cols.findIndex(
-      (c) =>
-        c === 'employee name' ||
-        c === 'name' ||
-        c.includes('employee name') ||
-        c.includes('mpo name') ||
-        c.includes('member')
-    );
-    const foundDesig = cols.findIndex((c) => c === 'designation' || c === 'desig');
-    const foundArea = cols.findIndex((c) => c === 'area');
-    const foundMarket = cols.findIndex((c) => c === 'market');
-    const foundZone = cols.findIndex((c) => c === 'zone' || c === 'depot' || c.includes('region'));
+  headerNorms.forEach((norm, idx) => {
+    if (norm === 'code' || norm === 'membercode' || norm === 'কোড') codeIdx = idx;
+    else if (norm === 'name' || norm === 'membername' || norm === 'employeename' || norm === 'নাম')
+      nameIdx = idx;
+    else if (norm === 'tpsales' || norm === 'tpsale' || norm === 'salestp' || norm === 'tp')
+      tpSalesIdx = idx;
+    else if (
+      norm === 'tp+vat' ||
+      norm === 'tpvat' ||
+      norm === 'tp+vatsales' ||
+      norm === 'tpvatsales' ||
+      norm === 'salevalue' ||
+      norm === 'vat'
+    )
+      tpVatIdx = idx;
+    else if (norm === 'designation') desigIdx = idx;
+    else if (norm === 'area') areaIdx = idx;
+    else if (norm === 'market') marketIdx = idx;
+    else if (norm === 'zone' || norm === 'depot') zoneIdx = idx;
+  });
 
-    // Match "Sale Value" / "TP+VAT" first so it never collides with "Sales TP"
-    const foundTpVat = cols.findIndex(
-      (c) =>
-        c === 'sale value' ||
-        c === 'sales value' ||
-        c.includes('sale value') ||
-        c.includes('sales value') ||
-        c.includes('vat') ||
-        c.includes('tp+vat') ||
-        c.includes('tp + vat') ||
-        c.includes('gross')
-    );
-    const foundTp = cols.findIndex(
-      (c, idx) =>
-        idx !== foundTpVat &&
-        (c === 'sales tp' ||
-          c === 'tp sales' ||
-          c === 'tp' ||
-          c.includes('sales tp') ||
-          c.includes('tp sale') ||
-          c === 'sales')
-    );
+  const recognizedHeader =
+    [codeIdx, nameIdx, tpSalesIdx, tpVatIdx].filter((v) => v >= 0).length >= 2;
+  const startIndex = recognizedHeader ? 1 : 0;
 
-    if (foundCode >= 0 || foundName >= 0 || foundTpVat >= 0 || foundTp >= 0) {
-      headerIdx = i;
-      codeCol = foundCode;
-      nameCol = foundName;
-      desigCol = foundDesig;
-      areaCol = foundArea;
-      marketCol = foundMarket;
-      zoneCol = foundZone;
-      tpCol = foundTp;
-      tpVatCol = foundTpVat;
-      break;
-    }
-  }
-
-  const startRow = headerIdx >= 0 ? headerIdx + 1 : 0;
-  if (headerIdx < 0) {
-    // Check column count to distinguish 9-column screenshot format vs legacy 4-column format
-    const maxCols = nonEmpty.reduce((m, r) => Math.max(m, r.length), 0);
-    if (maxCols >= 8) {
-      // SN (0), Employee Name (1), Code (2), Designation (3), Area (4), Market (5), Zone (6), Sale Value (7), Sales TP (8)
-      nameCol = 1;
-      codeCol = 2;
-      desigCol = 3;
-      areaCol = 4;
-      marketCol = 5;
-      zoneCol = 6;
-      tpVatCol = 7;
-      tpCol = 8;
-    } else {
-      // Legacy positional: code, name, TP sales, TP+VAT sales
-      codeCol = 0;
-      nameCol = 1;
-      tpCol = 2;
-      tpVatCol = 3;
-    }
-  }
-
+  const baseTime = Date.now();
   const records: MonthlySalesRecord[] = [];
-  for (let i = startRow; i < nonEmpty.length; i++) {
-    const row = nonEmpty[i];
-    const code = codeCol >= 0 ? (row[codeCol] || '').trim() : '';
-    const name = nameCol >= 0 ? (row[nameCol] || '').trim() : '';
-    if (!code && !name) continue;
-    if (/^(total|grand total|subtotal|code)$/i.test(code) || /^(total|grand total|subtotal|employee name|name)$/i.test(name)) {
-      continue;
+
+  for (let i = startIndex; i < nonEmpty.length; i += 1) {
+    const r = nonEmpty[i];
+    let code = '';
+    let name = '';
+    let designation = '';
+    let area = '';
+    let market = '';
+    let zone = '';
+    let tpSales: number | null = null;
+    let tpPlusVat: number | null = null;
+
+    if (recognizedHeader) {
+      code = (r[codeIdx >= 0 ? codeIdx : 0] || '').trim();
+      name = (r[nameIdx >= 0 ? nameIdx : 1] || '').trim();
+      tpSales = parseAmount(r[tpSalesIdx >= 0 ? tpSalesIdx : 2]);
+      tpPlusVat = parseAmount(r[tpVatIdx >= 0 ? tpVatIdx : 3]);
+      if (desigIdx >= 0) designation = (r[desigIdx] || '').trim();
+      if (areaIdx >= 0) area = (r[areaIdx] || '').trim();
+      if (marketIdx >= 0) market = (r[marketIdx] || '').trim();
+      if (zoneIdx >= 0) zone = (r[zoneIdx] || '').trim();
+    } else if (r.length >= 8 && /^\d+$/.test((r[0] || '').trim())) {
+      // Wide pasted sheet: [SN, Name, Code, Designation, Area, Market, Zone, SaleValue(TP+VAT), SalesTP]
+      name = (r[1] || '').trim();
+      code = (r[2] || '').trim();
+      designation = (r[3] || '').trim();
+      area = (r[4] || '').trim();
+      market = (r[5] || '').trim();
+      zone = (r[6] || '').trim();
+      tpPlusVat = parseAmount(r[7]);
+      tpSales = parseAmount(r[8]);
+    } else {
+      code = (r[0] || '').trim();
+      name = (r[1] || '').trim();
+      tpSales = parseAmount(r[2]);
+      tpPlusVat = parseAmount(r[3]);
     }
 
-    const designation = desigCol >= 0 ? (row[desigCol] || '').trim() : '';
-    const area = areaCol >= 0 ? (row[areaCol] || '').trim() : '';
-    const market = marketCol >= 0 ? (row[marketCol] || '').trim() : '';
-    const zone = zoneCol >= 0 ? (row[zoneCol] || '').trim() : '';
-    const tpSales = tpCol >= 0 ? parseAmount(row[tpCol] || '') : 0;
-    const rawSaleValue = tpVatCol >= 0 ? parseAmount(row[tpVatCol] || '') : 0;
-    const tpPlusVat = rawSaleValue > 0 ? rawSaleValue : tpSales;
+    if (!code && !name) continue;
+    if (tpSales === null && tpPlusVat === null) continue;
 
-    const id = `web_sales_${sanitizeId(code || name)}_${yearMonth}`;
+    const cleanCode = code;
+    const cleanName = name || cleanCode;
+    const stableKey = (cleanCode || cleanName).replace(/[^a-zA-Z0-9_-]/g, '_');
+
     records.push({
-      id,
+      id: `web_sales_${stableKey}_${yearMonth}`,
       yearMonth,
-      code,
-      name,
+      code: cleanCode,
+      name: cleanName,
       designation,
       area,
       market,
       zone,
-      tpSales,
-      tpPlusVat,
-      updatedAtMs: Date.now(),
+      tpSales: Math.max(0, tpSales ?? 0),
+      tpPlusVat: Math.max(0, tpPlusVat ?? tpSales ?? 0),
+      createdAtMs: baseTime + i,
+      updatedAtMs: baseTime + i,
     });
   }
 
   if (records.length === 0) {
-    throw new Error(
-      'Could not find valid sales rows. Expected columns: SN, Employee Name, Code, Designation, Area, Market, Zone, Sale Value, Sales TP.'
-    );
+    throw new Error('No valid sales rows found in (code, name, TP sales, TP+VAT sales) format.');
   }
   return records;
 }
 
-function colRefToIndex(ref: string): number {
-  const letters = ref.replace(/[^A-Z]/gi, '').toUpperCase();
-  let col = 0;
-  for (let i = 0; i < letters.length; i++) {
-    col = col * 26 + (letters.charCodeAt(i) - 64);
-  }
-  return Math.max(0, col - 1);
-}
-
-export async function parseSalesSheetFile(file: File, yearMonth: string): Promise<MonthlySalesRecord[]> {
-  const buffer = await file.arrayBuffer();
-  const bytes = new Uint8Array(buffer);
-  const isZipXlsx = (bytes.length >= 2 && bytes[0] === 0x50 && bytes[1] === 0x4b) || file.name.toLowerCase().endsWith('.xlsx');
-
-  if (!isZipXlsx) {
-    const text = new TextDecoder('utf-8').decode(bytes).replace(/^\uFEFF/, '');
-    return parseSalesSheetText(text, yearMonth);
-  }
-
-  const zip = await JSZip.loadAsync(buffer);
-  const sharedStrings: string[] = [];
-  const ssFile = zip.file(/xl\/sharedStrings\.xml/i)[0];
-  if (ssFile) {
-    const ssXml = await ssFile.async('string');
-    const doc = new DOMParser().parseFromString(ssXml, 'application/xml');
-    const siList = doc.getElementsByTagName('si');
-    for (let i = 0; i < siList.length; i++) {
-      sharedStrings.push(siList[i].textContent || '');
-    }
-  }
-
-  const sheetFile =
-    zip.file(/xl\/worksheets\/sheet1\.xml/i)[0] ||
-    zip.file(/xl\/worksheets\/sheet\d+\.xml/i)[0];
-  if (!sheetFile) {
-    throw new Error('No worksheet found inside Excel file.');
-  }
-
-  const sheetXml = await sheetFile.async('string');
-  const doc = new DOMParser().parseFromString(sheetXml, 'application/xml');
-  const rowEls = doc.getElementsByTagName('row');
-  const rows: string[][] = [];
-
-  for (let r = 0; r < rowEls.length; r++) {
-    const cells = rowEls[r].getElementsByTagName('c');
-    const rowArr: string[] = [];
-    for (let c = 0; c < cells.length; c++) {
-      const cell = cells[c];
-      const ref = cell.getAttribute('r') || '';
-      const idx = ref ? colRefToIndex(ref) : c;
-      const type = cell.getAttribute('t') || '';
-      let val = '';
-      if (type === 'inlineStr') {
-        val = cell.textContent || '';
-      } else {
-        const vEl = cell.getElementsByTagName('v')[0];
-        const rawV = vEl?.textContent || '';
-        if (type === 's') {
-          const sIdx = Number.parseInt(rawV, 10);
-          val = Number.isFinite(sIdx) ? sharedStrings[sIdx] || '' : '';
-        } else {
-          val = rawV;
-        }
-      }
-      rowArr[idx] = val.trim();
-    }
-    rows.push(rowArr.map((v) => v ?? ''));
-  }
-
-  return mapTableRowsToRecords(rows, yearMonth);
-}
-
-export function parseSalesSheetText(rawText: string, yearMonth: string): MonthlySalesRecord[] {
-  const cleaned = rawText.replace(/^\uFEFF/, '').trim();
+export function parseSalesSheetText(
+  rawText: string,
+  yearMonth: string
+): MonthlySalesRecord[] {
+  const cleaned = String(rawText || '').replace(/^\uFEFF/, '').trim();
   if (!cleaned) throw new Error('No sales data found.');
-  const lines = cleaned.split(/\r?\n/).filter((l) => l.trim().length > 0);
+  const lines = splitLogicalLines(cleaned);
   if (lines.length === 0) throw new Error('No sales rows found.');
   const delimiter = detectDelimiter(lines[0]);
-  const tableRows = lines.map((line) => splitDelimitedRow(line, delimiter));
-  return mapTableRowsToRecords(tableRows, yearMonth);
+  const rows = lines.map((line) => parseDelimitedRow(line, delimiter));
+  return mapRowsToSales(rows, yearMonth);
 }
 
-export function buildSampleSalesCsv(members: Member[]): string {
-  const header = 'SN,Employee Name,Code,Designation,Area,Market,Zone,Sale Value,Sales TP';
-  const lines = [header];
-  const salesMembers = members.filter((m) => String(m.memberCategory || '').toLowerCase() !== 'distribution');
-  if (salesMembers.length > 0) {
-    salesMembers.forEach((m, idx) => {
-      const cells = [
-        String(idx + 1),
-        m.name || '',
-        m.code || '',
-        m.designation || '',
-        m.area || '',
-        m.market || '',
-        m.zone || m.depot || '',
-        '0',
-        '0',
-      ];
-      lines.push(cells.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','));
-    });
-  } else {
-    lines.push('1,"Md.Nowshad Ali, Nikhil Chandra Dey","743, 721","Zonal Manager, Assistant Sales Manager","","",Gaibandha,487763,429118.74');
-    lines.push('2,"Md. Asrafuzzaman",1512,"Area manager","Gaibandha -3","",Gaibandha,175845,154138.01');
-    lines.push('3,"Md. Ehshanul Murshed",2427,"Sr. MPO","Gaibandha -3","Polashbari -02",Gaibandha,47742,42326.05');
-    lines.push('4,"Md. Shakil Ahammed",2473,"Sr. MPO","Gaibandha -3","Shaghate",Gaibandha,28833,26468.97');
+export async function parseSalesSheetFile(
+  file: File,
+  yearMonth: string
+): Promise<MonthlySalesRecord[]> {
+  if (file.name.toLowerCase().endsWith('.xlsx')) {
+    const rows = await readXlsxRows(file);
+    return mapRowsToSales(rows, yearMonth);
   }
-  return '\uFEFF' + lines.join('\n');
-}
-
-export function buildSalesCsv(records: MonthlySalesRecord[], members: Member[] = []): string {
-  const header = 'SN,Employee Name,Code,Designation,Area,Market,Zone,Sale Value,Sales TP';
-  const lines = [header];
-  records.forEach((r, idx) => {
-    const matched = members.find(
-      (m) =>
-        (m.code && r.code && m.code.trim().toLowerCase() === r.code.trim().toLowerCase()) ||
-        (m.name && r.name && m.name.trim().toLowerCase() === r.name.trim().toLowerCase())
-    );
-    const cells = [
-      String(idx + 1),
-      r.name || '',
-      r.code || '',
-      r.designation || matched?.designation || '',
-      r.area || matched?.area || '',
-      r.market || matched?.market || '',
-      r.zone || matched?.zone || matched?.depot || '',
-      String(r.tpPlusVat || 0),
-      String(r.tpSales || 0),
-    ];
-    lines.push(cells.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','));
-  });
-  return '\uFEFF' + lines.join('\n');
+  const text = await file.text();
+  return parseSalesSheetText(text, yearMonth);
 }

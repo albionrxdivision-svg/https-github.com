@@ -147,8 +147,8 @@ export const VoiceCallCenterPanel: React.FC<VoiceCallCenterPanelProps> = ({
     setActiveSpeakKey(null);
   };
 
-  const speakWithBrowserFemaleVoice = (text: string, speakKey = 'browser-fallback') => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+  const speakWithBrowserFemaleVoice = (text: string, speakKey = 'browser-fallback'): boolean => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return false;
     stopPlayback();
     setActiveSpeakKey(speakKey);
 
@@ -181,6 +181,7 @@ export const VoiceCallCenterPanel: React.FC<VoiceCallCenterPanelProps> = ({
     };
     setIsSpeaking(true);
     window.speechSynthesis.speak(utterance);
+    return true;
   };
 
   const playAudioUrl = async (url: string, rate: number) => {
@@ -216,9 +217,19 @@ export const VoiceCallCenterPanel: React.FC<VoiceCallCenterPanelProps> = ({
       try {
         await playAudioUrl(cachedUrl, persona.rate);
       } catch {
-        setIsSpeaking(false);
-        setActiveSpeakKey(null);
-        setVoiceError('অডিও চালু করতে সমস্যা হয়েছে।');
+        if (!speakWithBrowserFemaleVoice(text, speakKey)) {
+          setIsSpeaking(false);
+          setActiveSpeakKey(null);
+          setVoiceError('অডিও চালু করতে সমস্যা হয়েছে।');
+        }
+      }
+      return;
+    }
+
+    // Static GitHub Pages & Android Built-in WebView use browser speech synthesis seamlessly when /api/tts is unavailable
+    if (typeof window !== 'undefined' && window.location.hostname === 'appassets.local') {
+      if (!speakWithBrowserFemaleVoice(text, speakKey)) {
+        setVoiceError('এই ডিভাইসে ব্রাউজার ভয়েস সমর্থিত নয়।');
       }
       return;
     }
@@ -242,12 +253,12 @@ export const VoiceCallCenterPanel: React.FC<VoiceCallCenterPanelProps> = ({
       };
 
       if (!res.ok || !payload.audioBase64) {
-        const rawErr = payload.error || 'ফিমেল বাংলা ভয়েস তৈরি করা যায়নি।';
-        const friendlyErr =
-          /billing|free tier|PERMISSION_DENIED|API_KEY_INVALID|403/i.test(rawErr)
-            ? 'HD ফিমেল ভয়েস ব্যবহার করতে Settings > Secrets-এ বিলিং-যুক্ত Gemini API Key প্রয়োজন।'
-            : rawErr;
-        throw new Error(friendlyErr);
+        if (controller.signal.aborted) return;
+        setIsLoadingVoice(false);
+        if (speakWithBrowserFemaleVoice(text, speakKey)) {
+          return;
+        }
+        throw new Error(payload.error || 'ফিমেল বাংলা ভয়েস চালু করা যায়নি।');
       }
 
       const objectUrl = base64ToBlobUrl(
@@ -264,6 +275,9 @@ export const VoiceCallCenterPanel: React.FC<VoiceCallCenterPanelProps> = ({
         return;
       }
       setIsLoadingVoice(false);
+      if (speakWithBrowserFemaleVoice(text, speakKey)) {
+        return;
+      }
       setIsSpeaking(false);
       setActiveSpeakKey(null);
       setVoiceError(

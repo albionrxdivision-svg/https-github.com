@@ -1,153 +1,249 @@
 import JSZip from 'jszip';
 import { Member } from '../types/depot';
-import { isDaDesignation, sanitizeId } from './depotCalculators';
+import { isDaDesignation, isDistributionMember, todayIso } from './depotCalculators';
 
-function splitDelimitedRow(line: string, delimiter: string): string[] {
-  const out: string[] = [];
-  let cur = '';
+function escapeCsvCell(val: string): string {
+  return `"${String(val || '').replaceAll('"', '""')}"`;
+}
+
+export function buildSampleMemberSheetCsv(): string {
+  return [
+    '\uFEFFSN,Name,Code,Designation,Market,Area,Mobile,Role,Joining Date,Zone,Active',
+    '"1","Abdul Aziz","2500","AM","","Lalmonirhat","01786976220","Area Manager","2026-10-01","RANGPUR","Yes"',
+    '"2","Abdul Karim","2501","MPO","Medilab","Lalmonirhat","01711000001","RX_MPO","2026-10-01","RANGPUR","Yes"',
+  ].join('\n');
+}
+
+export function buildMemberSheetCsv(members: Member[]): string {
+  const header = 'SN,Name,Code,Designation,Market,Area,Mobile,Role,Joining Date,Zone,Active';
+  const rows = members.map((m, idx) =>
+    [
+      String(idx + 1),
+      m.name || '',
+      m.code || '',
+      m.designation || 'MPO',
+      m.market || '',
+      m.area || '',
+      m.phone || '',
+      m.role || '',
+      m.joiningDate || '',
+      m.zone || m.depot || 'RANGPUR',
+      (m.active ?? m.isActive ?? true) ? 'Yes' : 'No',
+    ]
+      .map(escapeCsvCell)
+      .join(',')
+  );
+  return `\uFEFF${[header, ...rows].join('\n')}`;
+}
+
+function splitLogicalLines(text: string): string[] {
+  const result: string[] = [];
+  let current = '';
   let inQuotes = false;
-  for (let i = 0; i < line.length; i++) {
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === '"') {
+      inQuotes = !inQuotes;
+      current += ch;
+    } else if ((ch === '\n' || ch === '\r') && !inQuotes) {
+      if (ch === '\r' && text[i + 1] === '\n') i += 1;
+      if (current.trim()) result.push(current);
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  if (current.trim()) result.push(current);
+  return result;
+}
+
+function detectDelimiter(sampleLine: string): string {
+  let inQuotes = false;
+  let commas = 0;
+  let tabs = 0;
+  let semis = 0;
+  for (const ch of sampleLine) {
+    if (ch === '"') inQuotes = !inQuotes;
+    else if (!inQuotes && ch === ',') commas += 1;
+    else if (!inQuotes && ch === '\t') tabs += 1;
+    else if (!inQuotes && ch === ';') semis += 1;
+  }
+  if (tabs >= commas && tabs >= semis && tabs > 0) return '\t';
+  if (semis > commas && semis > tabs) return ';';
+  return ',';
+}
+
+function parseDelimitedRow(line: string, delimiter: string): string[] {
+  const cells: string[] = [];
+  let current = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i += 1) {
     const ch = line[i];
     if (ch === '"') {
       if (inQuotes && line[i + 1] === '"') {
-        cur += '"';
-        i++;
+        current += '"';
+        i += 1;
       } else {
         inQuotes = !inQuotes;
       }
     } else if (ch === delimiter && !inQuotes) {
-      out.push(cur.trim());
-      cur = '';
+      cells.push(current.trim());
+      current = '';
     } else {
-      cur += ch;
+      current += ch;
     }
   }
-  out.push(cur.trim());
-  return out;
+  cells.push(current.trim());
+  return cells;
 }
 
-function detectDelimiter(headerLine: string): string {
-  const commaCount = (headerLine.match(/,/g) || []).length;
-  const tabCount = (headerLine.match(/\t/g) || []).length;
-  const semiCount = (headerLine.match(/;/g) || []).length;
-  if (tabCount >= commaCount && tabCount >= semiCount && tabCount > 0) return '\t';
-  if (semiCount > commaCount && semiCount > 0) return ';';
-  return ',';
-}
-
-function excelSerialToIsoDate(raw: string): string {
-  const trimmed = raw.trim();
-  if (!trimmed) return '';
-  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
-  // DD/MM/YYYY or DD-MM-YYYY
-  const dmy = trimmed.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
-  if (dmy) {
-    return `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
+function columnIndexFromCellRef(cellRef: string, fallback: number): number {
+  const match = /^[A-Z]+/i.exec(cellRef);
+  if (!match) return fallback;
+  const letters = match[0].toUpperCase();
+  let col = 0;
+  for (const ch of letters) {
+    col = col * 26 + (ch.charCodeAt(0) - 64);
   }
-  // Excel numeric date serial (e.g., 46296 -> 2026-10-01)
-  if (/^\d{5}(\.\d+)?$/.test(trimmed)) {
-    const serial = Number.parseFloat(trimmed);
-    if (serial > 20000 && serial < 90000) {
-      const utcMs = Date.UTC(1899, 11, 30) + Math.floor(serial) * 86400000;
-      return new Date(utcMs).toISOString().slice(0, 10);
+  return Math.max(0, col - 1);
+}
+
+export async function readXlsxRows(file: File): Promise<string[][]> {
+  const buf = await file.arrayBuffer();
+  const zip = await JSZip.loadAsync(buf);
+
+  const sharedStrings: string[] = [];
+  const ssFile = zip.file(/xl\/sharedStrings\.xml/i)[0];
+  if (ssFile) {
+    const ssXml = await ssFile.async('string');
+    const doc = new DOMParser().parseFromString(ssXml, 'application/xml');
+    const sis = Array.from(doc.getElementsByTagName('si'));
+    for (const si of sis) {
+      const ts = Array.from(si.getElementsByTagName('t'));
+      sharedStrings.push(ts.map((t) => t.textContent || '').join(''));
     }
   }
-  return trimmed;
-}
 
-function parseActiveFlag(raw: string): boolean {
-  const lower = (raw || '').trim().toLowerCase();
-  if (!lower) return true;
-  if (lower === 'no' || lower === 'false' || lower === '0' || lower === 'inactive') return false;
-  return true;
-}
-
-function normalizePhoneText(raw: string): string {
-  const cleaned = raw.trim();
-  if (!cleaned) return '';
-  // Restore leading 0 on 10-digit BD mobile numbers if Excel stripped leading zero
-  if (/^1[3-9]\d{8}$/.test(cleaned)) {
-    return `0${cleaned}`;
+  const sheetFiles = zip
+    .file(/xl\/worksheets\/sheet.*\.xml/i)
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const targetSheet = sheetFiles.find((f) => /sheet1\.xml$/i.test(f.name)) || sheetFiles[0];
+  if (!targetSheet) {
+    throw new Error('No worksheet data found inside Excel file.');
   }
-  return cleaned;
+
+  const sheetXml = await targetSheet.async('string');
+  const sheetDoc = new DOMParser().parseFromString(sheetXml, 'application/xml');
+  const rowEls = Array.from(sheetDoc.getElementsByTagName('row'));
+  const rows: string[][] = [];
+
+  for (const rowEl of rowEls) {
+    const currentRow: string[] = [];
+    const cellEls = Array.from(rowEl.getElementsByTagName('c'));
+    for (const cellEl of cellEls) {
+      const ref = cellEl.getAttribute('r') || '';
+      const colIdx = columnIndexFromCellRef(ref, currentRow.length);
+      const cellType = cellEl.getAttribute('t') || '';
+      let rawVal = '';
+      if (cellType === 'inlineStr') {
+        const ts = Array.from(cellEl.getElementsByTagName('t'));
+        rawVal = ts.map((t) => t.textContent || '').join('').trim();
+      } else {
+        const v = cellEl.getElementsByTagName('v')[0];
+        rawVal = (v?.textContent || '').trim();
+      }
+      const resolved =
+        cellType === 's' && rawVal !== ''
+          ? sharedStrings[Number.parseInt(rawVal, 10)] ?? rawVal
+          : rawVal;
+      while (currentRow.length <= colIdx) currentRow.push('');
+      currentRow[colIdx] = resolved.trim();
+    }
+    if (currentRow.some((c) => c !== '')) rows.push(currentRow);
+  }
+  return rows;
 }
 
 function mapRowsToMembers(rows: string[][]): Array<Omit<Member, 'id'>> {
-  const nonEmpty = rows.filter((r) => r.some((c) => c.trim().length > 0));
-  if (nonEmpty.length === 0) {
-    throw new Error('No member rows found.');
+  const nonEmpty = rows.filter((r) => r.some((c) => c.trim() !== ''));
+  if (nonEmpty.length === 0) throw new Error('No member rows found.');
+
+  const first = nonEmpty[0].map((c) => c.trim().toLowerCase().replace(/[_-\s]/g, ''));
+  const hasHeader =
+    first.includes('name') ||
+    first.includes('employeename') ||
+    first.includes('membername') ||
+    first.includes('code') ||
+    first.includes('designation');
+
+  const startIndex = hasHeader ? 1 : 0;
+
+  let nameIdx = -1;
+  let codeIdx = -1;
+  let desigIdx = -1;
+  let marketIdx = -1;
+  let areaIdx = -1;
+  let phoneIdx = -1;
+  let roleIdx = -1;
+  let joinIdx = -1;
+  let zoneIdx = -1;
+  let activeIdx = -1;
+
+  if (hasHeader) {
+    first.forEach((norm, idx) => {
+      if (norm === 'name' || norm === 'employeename' || norm === 'membername') nameIdx = idx;
+      else if (norm === 'code' || norm === 'membercode' || norm === 'empcode') codeIdx = idx;
+      else if (norm === 'designation' || norm === 'desig') desigIdx = idx;
+      else if (norm === 'market') marketIdx = idx;
+      else if (norm === 'area') areaIdx = idx;
+      else if (norm === 'mobile' || norm === 'phone' || norm === 'contact') phoneIdx = idx;
+      else if (norm === 'role') roleIdx = idx;
+      else if (norm === 'joiningdate' || norm === 'joindate') joinIdx = idx;
+      else if (norm === 'zone' || norm === 'depot') zoneIdx = idx;
+      else if (norm === 'active' || norm === 'status') activeIdx = idx;
+    });
   }
 
-  let headerIdx = -1;
-  let colName = -1;
-  let colCode = -1;
-  let colDesig = -1;
-  let colMarket = -1;
-  let colArea = -1;
-  let colMobile = -1;
-  let colRole = -1;
-  let colJoining = -1;
-  let colZone = -1;
-  let colActive = -1;
+  const parsed: Array<Omit<Member, 'id'>> = [];
 
-  for (let i = 0; i < Math.min(nonEmpty.length, 6); i++) {
-    const cols = nonEmpty[i].map((c) => c.trim().toLowerCase());
-    const fName = cols.findIndex((c) => c === 'name' || c.includes('member name') || c.includes('full name'));
-    const fCode = cols.findIndex((c) => c === 'code' || c.includes('emp code') || c.includes('member code'));
-    if (fName >= 0 || fCode >= 0) {
-      headerIdx = i;
-      colName = fName;
-      colCode = fCode;
-      colDesig = cols.findIndex((c) => c === 'designation' || c === 'desig');
-      colMarket = cols.findIndex((c) => c === 'market' || c.includes('market'));
-      colArea = cols.findIndex((c) => c === 'area');
-      colMobile = cols.findIndex((c) => c === 'mobile' || c === 'phone' || c.includes('mobile') || c.includes('contact'));
-      colRole = cols.findIndex((c) => c === 'role');
-      colJoining = cols.findIndex((c) => c.includes('joining') || c === 'join date' || c === 'date');
-      colZone = cols.findIndex((c) => c === 'zone' || c === 'depot' || c.includes('region'));
-      colActive = cols.findIndex((c) => c === 'active' || c === 'status');
-      break;
+  for (let i = startIndex; i < nonEmpty.length; i += 1) {
+    const r = nonEmpty[i];
+    let offset = 0;
+    if (!hasHeader && /^\d+$/.test((r[0] || '').trim()) && r.length >= 4) {
+      offset = 1; // Leading SN column
     }
-  }
 
-  // Fallback positional layout matching screenshot:
-  // SN (0), Name (1), Code (2), Designation (3), Market (4), Area (5), Mobile (6), Role (7), Joining Date (8), Zone (9), Active (10)
-  const startRow = headerIdx >= 0 ? headerIdx + 1 : 0;
-  if (headerIdx < 0) {
-    colName = 1;
-    colCode = 2;
-    colDesig = 3;
-    colMarket = 4;
-    colArea = 5;
-    colMobile = 6;
-    colRole = 7;
-    colJoining = 8;
-    colZone = 9;
-    colActive = 10;
-  }
+    const name = (nameIdx >= 0 ? r[nameIdx] : r[offset] || '').trim();
+    const code = (codeIdx >= 0 ? r[codeIdx] : r[offset + 1] || '').trim();
+    const designation = (desigIdx >= 0 ? r[desigIdx] : r[offset + 2] || 'MPO').trim() || 'MPO';
+    const market = (marketIdx >= 0 ? r[marketIdx] : r[offset + 3] || '').trim();
+    const area = (areaIdx >= 0 ? r[areaIdx] : r[offset + 4] || '').trim();
+    const phone = (phoneIdx >= 0 ? r[phoneIdx] : r[offset + 5] || '').trim();
+    const role = (roleIdx >= 0 ? r[roleIdx] : r[offset + 6] || '').trim();
+    const joiningDate = (joinIdx >= 0 ? r[joinIdx] : r[offset + 7] || todayIso()).trim();
+    const zone = (zoneIdx >= 0 ? r[zoneIdx] : r[offset + 8] || 'RANGPUR').trim();
+    const activeRaw = (activeIdx >= 0 ? r[activeIdx] : r[offset + 9] || 'Yes').trim().toLowerCase();
+    const isActive = !['no', 'false', '0', 'inactive'].includes(activeRaw);
 
-  const members: Array<Omit<Member, 'id'>> = [];
-  for (let i = startRow; i < nonEmpty.length; i++) {
-    const row = nonEmpty[i];
-    const name = colName >= 0 ? (row[colName] || '').trim() : '';
-    const code = colCode >= 0 ? (row[colCode] || '').trim() : '';
     if (!name && !code) continue;
-    if (/^name$/i.test(name) || /^code$/i.test(code)) continue;
 
-    const designation = (colDesig >= 0 ? (row[colDesig] || '').trim() : '') || 'MPO';
-    const market = colMarket >= 0 ? (row[colMarket] || '').trim() : '';
-    const area = colArea >= 0 ? (row[colArea] || '').trim() : '';
-    const phone = colMobile >= 0 ? normalizePhoneText(row[colMobile] || '') : '';
-    const role = colRole >= 0 ? (row[colRole] || '').trim() : '';
-    const joiningDate = colJoining >= 0 ? excelSerialToIsoDate(row[colJoining] || '') : '';
-    const zone = colZone >= 0 ? (row[colZone] || '').trim() : '';
-    const active = colActive >= 0 ? parseActiveFlag(row[colActive] || '') : true;
+    const category =
+      isDaDesignation(designation) ||
+      isDistributionMember({
+        id: '',
+        name,
+        code,
+        designation,
+        depot: zone,
+        area,
+        phone,
+      })
+        ? 'distribution'
+        : 'sales';
 
-    const isDist = isDaDesignation(designation) || isDaDesignation(role);
-
-    members.push({
+    parsed.push({
       name: name || code,
-      code: code || sanitizeId(name),
+      code,
       designation,
       market,
       area,
@@ -156,135 +252,34 @@ function mapRowsToMembers(rows: string[][]): Array<Omit<Member, 'id'>> {
       joiningDate,
       zone,
       depot: zone || 'Rangpur Depot',
-      active,
-      isActive: active,
+      active: isActive,
+      isActive,
       salesAmount: 0,
-      memberCategory: isDist ? 'distribution' : 'sales',
-      createdAtMs: Date.now(),
+      memberCategory: category,
     });
   }
 
-  if (members.length === 0) {
-    throw new Error(
-      'No valid member rows found. Expected columns: SN, Name, Code, Designation, Market, Area, Mobile, Role, Joining Date, Zone, Active.'
-    );
+  if (parsed.length === 0) {
+    throw new Error('Could not find valid member rows in the sheet.');
   }
-  return members;
-}
-
-function colRefToIndex(ref: string): number {
-  const letters = ref.replace(/[^A-Z]/gi, '').toUpperCase();
-  let col = 0;
-  for (let i = 0; i < letters.length; i++) {
-    col = col * 26 + (letters.charCodeAt(i) - 64);
-  }
-  return Math.max(0, col - 1);
-}
-
-export async function parseMemberSheetFile(file: File): Promise<Array<Omit<Member, 'id'>>> {
-  const buffer = await file.arrayBuffer();
-  const bytes = new Uint8Array(buffer);
-  const isZipXlsx =
-    (bytes.length >= 2 && bytes[0] === 0x50 && bytes[1] === 0x4b) ||
-    file.name.toLowerCase().endsWith('.xlsx');
-
-  if (!isZipXlsx) {
-    const text = new TextDecoder('utf-8').decode(bytes).replace(/^\uFEFF/, '');
-    return parseMemberSheetText(text);
-  }
-
-  const zip = await JSZip.loadAsync(buffer);
-  const sharedStrings: string[] = [];
-  const ssFile = zip.file(/xl\/sharedStrings\.xml/i)[0];
-  if (ssFile) {
-    const ssXml = await ssFile.async('string');
-    const doc = new DOMParser().parseFromString(ssXml, 'application/xml');
-    const siList = doc.getElementsByTagName('si');
-    for (let i = 0; i < siList.length; i++) {
-      sharedStrings.push(siList[i].textContent || '');
-    }
-  }
-
-  const sheetFile =
-    zip.file(/xl\/worksheets\/sheet1\.xml/i)[0] ||
-    zip.file(/xl\/worksheets\/sheet\d+\.xml/i)[0];
-  if (!sheetFile) {
-    throw new Error('No worksheet found inside Excel file.');
-  }
-
-  const sheetXml = await sheetFile.async('string');
-  const doc = new DOMParser().parseFromString(sheetXml, 'application/xml');
-  const rowEls = doc.getElementsByTagName('row');
-  const rows: string[][] = [];
-
-  for (let r = 0; r < rowEls.length; r++) {
-    const cells = rowEls[r].getElementsByTagName('c');
-    const rowArr: string[] = [];
-    for (let c = 0; c < cells.length; c++) {
-      const cell = cells[c];
-      const ref = cell.getAttribute('r') || '';
-      const idx = ref ? colRefToIndex(ref) : c;
-      const type = cell.getAttribute('t') || '';
-      let val = '';
-      if (type === 'inlineStr') {
-        val = cell.textContent || '';
-      } else {
-        const vEl = cell.getElementsByTagName('v')[0];
-        const rawV = vEl?.textContent || '';
-        if (type === 's') {
-          const sIdx = Number.parseInt(rawV, 10);
-          val = Number.isFinite(sIdx) ? sharedStrings[sIdx] || '' : '';
-        } else {
-          val = rawV;
-        }
-      }
-      rowArr[idx] = val.trim();
-    }
-    rows.push(rowArr.map((v) => v ?? ''));
-  }
-
-  return mapRowsToMembers(rows);
+  return parsed;
 }
 
 export function parseMemberSheetText(rawText: string): Array<Omit<Member, 'id'>> {
-  const cleaned = rawText.replace(/^\uFEFF/, '').trim();
-  if (!cleaned) throw new Error('No member data found.');
-  const lines = cleaned.split(/\r?\n/).filter((l) => l.trim().length > 0);
+  const cleaned = String(rawText || '').replace(/^\uFEFF/, '').trim();
+  if (!cleaned) throw new Error('No member data provided.');
+  const lines = splitLogicalLines(cleaned);
   if (lines.length === 0) throw new Error('No member rows found.');
   const delimiter = detectDelimiter(lines[0]);
-  const tableRows = lines.map((line) => splitDelimitedRow(line, delimiter));
-  return mapRowsToMembers(tableRows);
+  const rows = lines.map((line) => parseDelimitedRow(line, delimiter));
+  return mapRowsToMembers(rows);
 }
 
-export function buildMemberSheetCsv(members: Member[]): string {
-  const header = 'SN,Name,Code,Designation,Market,Area,Mobile,Role,Joining Date,Zone,Active';
-  const lines = [header];
-  members.forEach((m, idx) => {
-    const isActive = m.active ?? m.isActive ?? true;
-    const cells = [
-      String(idx + 1),
-      m.name || '',
-      m.code || '',
-      m.designation || '',
-      m.market || '',
-      m.area || '',
-      m.phone || '',
-      m.role || '',
-      m.joiningDate || '',
-      m.zone || m.depot || '',
-      isActive ? 'Yes' : 'No',
-    ];
-    lines.push(cells.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','));
-  });
-  return '\uFEFF' + lines.join('\n');
-}
-
-export function buildSampleMemberSheetCsv(): string {
-  const lines = [
-    'SN,Name,Code,Designation,Market,Area,Mobile,Role,Joining Date,Zone,Active',
-    '1,Abdul Aziz,2500,AM,,Lalmonirhat,01786976220,Area Manager,2026-10-01,RANGPUR,Yes',
-    '2,Abdus Salam,2505,MPO,Medilab,Kishoreganj,01920183557,RX_MPO,2026-11-01,Kishoreganj,Yes',
-    '3,Abu Hanif,2310,MPO,Sundargonj Sadar,Sundorgonj,01740247580,RX_MPO,2025-08-01,Gaibandha,Yes',
-  ];
-  return '\uFEFF' + lines.join('\n');
+export async function parseMemberSheetFile(file: File): Promise<Array<Omit<Member, 'id'>>> {
+  if (file.name.toLowerCase().endsWith('.xlsx')) {
+    const rows = await readXlsxRows(file);
+    return mapRowsToMembers(rows);
+  }
+  const text = await file.text();
+  return parseMemberSheetText(text);
 }

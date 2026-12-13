@@ -1,9 +1,13 @@
-import { ALL_BANKS, MOBILE_BANKING_OPTIONS, WEBSITE_BASE_URL } from '../data/bankDirectory';
+import {
+  ALL_BANKS,
+  MOBILE_BANKING_OPTIONS,
+  WEBSITE_BASE_URL,
+} from '../data/bankDirectory';
 import {
   AccountChannelTotal,
+  AccountsBreakdownSummary,
   AccountType,
   AccountTypeSummary,
-  AccountsBreakdownSummary,
   AreaManagerRoleFilter,
   AsmNameScope,
   DaAreaCommissionSummary,
@@ -20,11 +24,18 @@ import {
   ReportTotals,
 } from '../types/depot';
 
-const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const FULL_MONTHS = [
-  'January', 'February', 'March', 'April', 'May', 'June',
-  'July', 'August', 'September', 'October', 'November', 'December',
-];
+const MPO_RE = /\b(m\.?p\.?o|sr\.?\s*mpo|senior\s*mpo|medical\s*promotion)\b/i;
+const AM_RE = /\b(a\.?m|sr\.?\s*am|area\s*manager)\b/i;
+const ASM_RE = /\b(a\.?s\.?m|sr\.?\s*asm|assistant\s*sales\s*manager|area\s*sales\s*manager)\b/i;
+const RSC_RE = /\b(r\.?s\.?c|sr\.?\s*rsc|regional\s*sales\s*coordinator|sales\s*coordinator)\b/i;
+const RM_RE = /\b(r\.?m|r\.?s\.?m|sr\.?\s*rsm|region\s*manager|regional\s*manager|regional\s*sales\s*manager)\b/i;
+const DA_RE = /\b(d\.?a|delivery\s*(?:man|assistant)|deliveryman)\b/i;
+
+export function normalizeText(raw: string | undefined | null): string {
+  return String(raw || '')
+    .trim()
+    .replace(/\s+/g, ' ');
+}
 
 export function todayIso(): string {
   const d = new Date();
@@ -35,204 +46,281 @@ export function todayIso(): string {
 }
 
 export function currentYearMonth(): string {
-  return todayIso().slice(0, 7);
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  return `${y}-${m}`;
 }
 
-export function shiftYearMonth(yearMonth: string, deltaMonths: number): string {
-  const [yStr, mStr] = (yearMonth || currentYearMonth()).split('-');
-  const y = Number.parseInt(yStr, 10) || new Date().getFullYear();
-  const m = Number.parseInt(mStr, 10) || 1;
-  const d = new Date(y, m - 1 + deltaMonths, 1);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+export function shiftYearMonth(ym: string, delta: number): string {
+  const parts = String(ym || currentYearMonth()).split('-');
+  const y = Number.parseInt(parts[0] || '', 10) || new Date().getFullYear();
+  const m = Number.parseInt(parts[1] || '', 10) || new Date().getMonth() + 1;
+  const date = new Date(y, m - 1 + delta, 1);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
 }
 
-export function formatTaka(val: number): string {
-  const num = Number(val) || 0;
-  const sign = num < 0 ? '-' : '';
-  return `${sign}৳${Math.round(Math.abs(num)).toLocaleString('en-IN')}`;
+export function formatDisplayMonth(ym: string): string {
+  if (!ym) return 'All Time';
+  const [yStr, mStr] = ym.split('-');
+  const y = Number.parseInt(yStr || '', 10);
+  const m = Number.parseInt(mStr || '', 10);
+  if (!y || !m) return ym;
+  const date = new Date(y, m - 1, 1);
+  return date.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
 }
 
-export function formatDisplayDate(isoDate: string): string {
-  const parts = (isoDate || '').split('-');
-  if (parts.length !== 3) return isoDate || '-';
-  const monthIdx = Number.parseInt(parts[1], 10) - 1;
-  const day = Number.parseInt(parts[2], 10);
-  if (monthIdx < 0 || monthIdx > 11 || Number.isNaN(day)) return isoDate;
-  return `${day} ${SHORT_MONTHS[monthIdx]} ${parts[0]}`;
+export function formatDisplayDate(iso: string): string {
+  const clean = String(iso || '').trim();
+  if (!clean) return '-';
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(clean);
+  if (!match) return clean;
+  const d = new Date(
+    Number.parseInt(match[1], 10),
+    Number.parseInt(match[2], 10) - 1,
+    Number.parseInt(match[3], 10)
+  );
+  return d.toLocaleDateString('en-GB', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
 }
 
-export function formatDisplayMonth(yearMonth: string): string {
-  const parts = (yearMonth || '').split('-');
-  if (parts.length !== 2) return yearMonth || '-';
-  const monthIdx = Number.parseInt(parts[1], 10) - 1;
-  if (monthIdx < 0 || monthIdx > 11) return yearMonth;
-  return `${FULL_MONTHS[monthIdx]} ${parts[0]}`;
+export function formatTaka(amount: number): string {
+  const n = Number(amount);
+  const safe = Number.isFinite(n) ? n : 0;
+  return `৳${safe.toLocaleString('en-IN', {
+    minimumFractionDigits: safe % 1 === 0 ? 0 : 2,
+    maximumFractionDigits: 2,
+  })}`;
 }
 
-export function sanitizeId(raw: string): string {
+export function getPublicWebsiteBaseUrl(): string {
+  const envUrl =
+    typeof import.meta !== 'undefined' &&
+    import.meta.env &&
+    typeof import.meta.env.VITE_PUBLIC_SITE_URL === 'string'
+      ? import.meta.env.VITE_PUBLIC_SITE_URL.trim()
+      : '';
+  return envUrl || WEBSITE_BASE_URL;
+}
+
+export function getLiveWebsiteBaseUrl(): string {
+  if (
+    typeof window !== 'undefined' &&
+    window.location.hostname &&
+    window.location.hostname !== 'appassets.local' &&
+    !(window.location.hostname === 'localhost' && !window.location.port) &&
+    window.location.protocol.startsWith('http')
+  ) {
+    const pathname = window.location.pathname || '/';
+    return `${window.location.origin}${pathname}`;
+  }
+  return getPublicWebsiteBaseUrl();
+}
+
+export function buildWebsiteMemberUrl(memberCode?: string): string {
+  const clean = String(memberCode || '').trim();
+  const base = getLiveWebsiteBaseUrl();
+  if (!clean) return base;
+  const sep = base.includes('?') ? '&' : '?';
+  return `${base}${sep}member=${encodeURIComponent(clean)}`;
+}
+
+export function isMpoDesignation(designation: string | undefined): boolean {
+  const normalized = normalizeText(designation);
+  if (!normalized) return false;
+  return MPO_RE.test(normalized) || normalized.toLowerCase().includes('mpo');
+}
+
+export function isAsmDesignation(designation: string | undefined): boolean {
+  const normalized = normalizeText(designation);
+  if (!normalized) return false;
+  const lower = normalized.toLowerCase();
   return (
-    String(raw || '')
-      .replace(/[^a-zA-Z0-9_-]/g, '_')
-      .slice(0, 128) || `item_${Date.now()}`
+    ASM_RE.test(normalized) ||
+    lower === 'asm' ||
+    lower.includes('asm') ||
+    lower.includes('area sales manager') ||
+    lower.includes('assistant sales manager')
   );
 }
 
-export function normalizeText(raw?: string): string {
-  return String(raw || '')
-    .trim()
-    .replace(/\s+/g, ' ');
-}
-
-export function buildWebsiteMemberUrl(memberCode = ''): string {
-  const base =
-    typeof window !== 'undefined' && window.location?.origin
-      ? `${window.location.origin}/`
-      : WEBSITE_BASE_URL;
-  const clean = memberCode.trim();
-  return clean ? `${base}?member=${encodeURIComponent(clean)}` : base;
-}
-
-export function isMpoDesignation(desig = ''): boolean {
-  const d = normalizeText(desig).toLowerCase();
-  return /\bm\.?p\.?o\b/.test(d) || d.includes('mpo') || d.includes('medical promotion');
-}
-
-export function isAsmDesignation(desig = ''): boolean {
-  const d = normalizeText(desig).toLowerCase();
+export function isRscDesignation(designation: string | undefined): boolean {
+  const normalized = normalizeText(designation);
+  if (!normalized) return false;
+  const lower = normalized.toLowerCase();
   return (
-    /\ba\.?s\.?m\b/.test(d) ||
-    d === 'asm' ||
-    d.includes('asm') ||
-    d.includes('assistant sales manager') ||
-    d.includes('area sales manager')
+    RSC_RE.test(normalized) ||
+    lower === 'rsc' ||
+    lower.includes('rsc') ||
+    lower.includes('coordinator')
   );
 }
 
-export function isRscDesignation(desig = ''): boolean {
-  const d = normalizeText(desig).toLowerCase();
-  return /\br\.?s\.?c\b/.test(d) || d === 'rsc' || d.includes('rsc') || d.includes('coordinator');
+export function isAmDesignation(designation: string | undefined): boolean {
+  const normalized = normalizeText(designation);
+  if (!normalized || isAsmDesignation(normalized)) return false;
+  const lower = normalized.toLowerCase();
+  return AM_RE.test(normalized) || lower === 'am' || lower.includes('area manager');
 }
 
-export function isAmDesignation(desig = ''): boolean {
-  const d = normalizeText(desig).toLowerCase();
-  if (!d || isAsmDesignation(d)) return false;
-  return /\ba\.?m\b/.test(d) || d === 'am' || d.includes('area manager');
-}
-
-export function isRsmDesignation(desig = ''): boolean {
-  const d = normalizeText(desig).toLowerCase();
-  if (!d || isRscDesignation(d)) return false;
+export function isRsmDesignation(designation: string | undefined): boolean {
+  const normalized = normalizeText(designation);
+  if (!normalized || isRscDesignation(normalized)) return false;
+  const lower = normalized.toLowerCase();
   return (
-    /\br\.?s\.?m\b/.test(d) ||
-    /\br\.?m\b/.test(d) ||
-    d === 'rm' ||
-    d === 'rsm' ||
-    d.includes('region manager') ||
-    d.includes('regional')
+    RM_RE.test(normalized) ||
+    lower === 'rm' ||
+    lower === 'rsm' ||
+    lower.includes('region manager') ||
+    lower.includes('regional manager') ||
+    lower.includes('regional sales manager')
   );
 }
 
-export function isDaDesignation(desig = ''): boolean {
-  const d = normalizeText(desig.replace(/[_-]+/g, ' ')).toLowerCase();
-  if (!d) return false;
-  return /\b(d\.?a|delivery\s*(?:man|assistant)|deliveryman)\b/i.test(d);
+export function isDepotLeaderDesignation(designation: string | undefined): boolean {
+  return (
+    isAsmDesignation(designation) ||
+    isRscDesignation(designation) ||
+    isRsmDesignation(designation)
+  );
+}
+
+export function isDaDesignation(designation: string | undefined): boolean {
+  const normalized = normalizeText(
+    String(designation || '')
+      .replaceAll('_', ' ')
+      .replaceAll('-', ' ')
+  );
+  if (!normalized) return false;
+  const lower = normalized.toLowerCase();
+  return (
+    DA_RE.test(normalized) ||
+    lower === 'da' ||
+    lower === 'd.a' ||
+    lower === 'delivery man' ||
+    lower === 'deliveryman' ||
+    lower === 'delivery assistant'
+  );
 }
 
 export function isDistributionMember(member: Member): boolean {
+  if ((member.memberCategory || '').toLowerCase() === 'distribution') return true;
+  const desig = normalizeText(member.designation).toLowerCase();
   return (
-    String(member.memberCategory || '').trim().toLowerCase() === 'distribution' ||
-    isDaDesignation(member.designation)
+    isDaDesignation(desig) ||
+    desig.includes('dic') ||
+    desig.includes('driver') ||
+    desig.includes('store officer') ||
+    desig.includes('packer')
   );
 }
 
-function teamSectionRank(desig: string): number {
-  return isAsmDesignation(desig) || isRscDesignation(desig) || isRsmDesignation(desig) ? 1 : 0;
+function teamSectionRank(designation: string): number {
+  return isAsmDesignation(designation) ||
+    isRscDesignation(designation) ||
+    isRsmDesignation(designation)
+    ? 1
+    : 0;
 }
 
-function areaRoleRank(desig: string): number {
-  if (isMpoDesignation(desig)) return 0;
-  if (isAmDesignation(desig)) return 2;
+function areaRoleRank(designation: string): number {
+  if (isMpoDesignation(designation)) return 0;
+  if (isAmDesignation(designation)) return 2;
   return 1;
 }
 
-function depotBottomRoleRank(desig: string): number {
-  if (isAsmDesignation(desig)) return 0;
-  if (isRscDesignation(desig)) return 1;
-  if (isRsmDesignation(desig)) return 2;
+function depotBottomRoleRank(designation: string): number {
+  if (isAsmDesignation(designation)) return 0;
+  if (isRscDesignation(designation)) return 1;
+  if (isRsmDesignation(designation)) return 2;
   return 3;
 }
 
-export function compareMembersByHierarchy(a: Member, b: Member): number {
-  const secA = teamSectionRank(a.designation || '');
-  const secB = teamSectionRank(b.designation || '');
+export function compareByTeamHierarchyFields(
+  a: { designation: string; area: string; depot: string; name: string; code: string },
+  b: { designation: string; area: string; depot: string; name: string; code: string }
+): number {
+  const secA = teamSectionRank(a.designation);
+  const secB = teamSectionRank(b.designation);
   if (secA !== secB) return secA - secB;
 
   if (secA === 0) {
     const areaA = normalizeText(a.area).toLowerCase();
     const areaB = normalizeText(b.area).toLowerCase();
-    if (!areaA !== !areaB) return !areaA ? 1 : -1;
-    const areaCmp = areaA.localeCompare(areaB);
-    if (areaCmp !== 0) return areaCmp;
-    const roleCmp = areaRoleRank(a.designation || '') - areaRoleRank(b.designation || '');
-    if (roleCmp !== 0) return roleCmp;
+    const blankDiff = Number(areaA.length === 0) - Number(areaB.length === 0);
+    if (blankDiff !== 0) return blankDiff;
+    if (areaA !== areaB) return areaA.localeCompare(areaB);
+    const roleDiff = areaRoleRank(a.designation) - areaRoleRank(b.designation);
+    if (roleDiff !== 0) return roleDiff;
   } else {
     const depotA = normalizeText(a.depot).toLowerCase();
     const depotB = normalizeText(b.depot).toLowerCase();
-    if (!depotA !== !depotB) return !depotA ? 1 : -1;
-    const depotCmp = depotA.localeCompare(depotB);
-    if (depotCmp !== 0) return depotCmp;
-    const roleCmp = depotBottomRoleRank(a.designation || '') - depotBottomRoleRank(b.designation || '');
-    if (roleCmp !== 0) return roleCmp;
+    const blankDiff = Number(depotA.length === 0) - Number(depotB.length === 0);
+    if (blankDiff !== 0) return blankDiff;
+    if (depotA !== depotB) return depotA.localeCompare(depotB);
+    const roleDiff = depotBottomRoleRank(a.designation) - depotBottomRoleRank(b.designation);
+    if (roleDiff !== 0) return roleDiff;
   }
 
-  const nameCmp = normalizeText(a.name).toLowerCase().localeCompare(normalizeText(b.name).toLowerCase());
-  if (nameCmp !== 0) return nameCmp;
-  return (a.code || '').trim().toLowerCase().localeCompare((b.code || '').trim().toLowerCase());
+  const nameA = normalizeText(a.name).toLowerCase();
+  const nameB = normalizeText(b.name).toLowerCase();
+  if (nameA !== nameB) return nameA.localeCompare(nameB);
+  return String(a.code || '')
+    .trim()
+    .toLowerCase()
+    .localeCompare(String(b.code || '').trim().toLowerCase());
 }
 
-export function compareSummaryByHierarchy(a: MemberSalesDuesSummary, b: MemberSalesDuesSummary): number {
-  return compareMembersByHierarchy(
+export function compareMembersByHierarchy(a: Member, b: Member): number {
+  return compareByTeamHierarchyFields(
     {
-      id: a.memberId,
-      name: a.name,
-      designation: a.designation,
-      phone: a.phone,
-      depot: a.depot,
-      code: a.code,
-      area: a.area,
+      designation: a.designation || '',
+      area: a.area || '',
+      depot: a.depot || a.zone || '',
+      name: a.name || '',
+      code: a.code || '',
     },
     {
-      id: b.memberId,
-      name: b.name,
-      designation: b.designation,
-      phone: b.phone,
-      depot: b.depot,
-      code: b.code,
-      area: b.area,
+      designation: b.designation || '',
+      area: b.area || '',
+      depot: b.depot || b.zone || '',
+      name: b.name || '',
+      code: b.code || '',
     }
   );
 }
 
-export function matchesSalesRecord(record: MonthlySalesRecord, memberCode: string, memberName: string): boolean {
-  const cleanCode = memberCode.trim().toLowerCase();
+function matchesSalesRecord(
+  record: MonthlySalesRecord,
+  memberCode: string,
+  memberName: string
+): boolean {
+  const cleanCode = String(memberCode || '').trim().toLowerCase();
   const cleanName = normalizeText(memberName).toLowerCase();
-  const recCode = (record.code || '').trim().toLowerCase();
+  const recCode = String(record.code || '').trim().toLowerCase();
   const recName = normalizeText(record.name).toLowerCase();
-  const codeMatch = Boolean(cleanCode && recCode === cleanCode);
-  const nameMatch = Boolean(cleanName && recName === cleanName);
-  return codeMatch || nameMatch;
+  return (Boolean(cleanCode) && recCode === cleanCode) || (Boolean(cleanName) && recName === cleanName);
 }
 
-export function matchesSubmissionToMember(entry: MemberTakaJoma, member: Member): boolean {
+function matchesSubmissionToMember(entry: MemberTakaJoma, member: Member): boolean {
   if (member.id && entry.memberId === member.id) return true;
   const allowFallback = !entry.memberId || entry.memberId === 'admin_manual';
   if (!allowFallback) return false;
-  const mCode = (member.code || '').trim().toLowerCase();
-  const eCode = (entry.code || '').trim().toLowerCase();
-  if (mCode && eCode === mCode) return true;
-  const mName = normalizeText(member.name).toLowerCase();
-  const eName = normalizeText(entry.name).toLowerCase();
-  return Boolean(mName && eName === mName);
+  const cleanMemberCode = String(member.code || '').trim().toLowerCase();
+  const cleanEntryCode = String(entry.code || '').trim().toLowerCase();
+  if (cleanMemberCode && cleanEntryCode === cleanMemberCode) return true;
+  const cleanMemberName = normalizeText(member.name).toLowerCase();
+  const cleanEntryName = normalizeText(entry.name).toLowerCase();
+  return Boolean(cleanMemberName) && cleanEntryName === cleanMemberName;
+}
+
+function calcPercent(approved: number, total: number): number {
+  if (total > 0) return Math.max(0, Math.min(100, Math.floor((approved / total) * 100)));
+  if (approved > 0) return 100;
+  return 0;
 }
 
 export function calculateMemberSummary(
@@ -240,7 +328,7 @@ export function calculateMemberSummary(
   monthlySales: MonthlySalesRecord[],
   submissions: MemberTakaJoma[],
   selectedMonth: string,
-  scope: ReportScope = 'selected_month'
+  scope: ReportScope
 ): MemberSalesDuesSummary {
   const scopedSales =
     scope === 'selected_month' && selectedMonth
@@ -248,403 +336,59 @@ export function calculateMemberSummary(
       : monthlySales;
   const scopedSubs =
     scope === 'selected_month' && selectedMonth
-      ? submissions.filter((d) => !d.date || d.date.startsWith(selectedMonth))
+      ? submissions.filter((s) => !s.date || s.date.startsWith(selectedMonth))
       : submissions;
 
-  const matchedSales = scopedSales.filter((r) => matchesSalesRecord(r, member.code, member.name));
+  const matchedSales = scopedSales.filter((s) => matchesSalesRecord(s, member.code, member.name));
   const uploadedTpSales = matchedSales.reduce((acc, s) => acc + Math.max(0, Number(s.tpSales) || 0), 0);
   const uploadedTpPlusVat = matchedSales.reduce((acc, s) => acc + Math.max(0, Number(s.tpPlusVat) || 0), 0);
-  const manualSales = scope === 'all_time' ? Math.max(0, Number(member.salesAmount) || 0) : 0;
+  const manualSales =
+    scope === 'all_time' ? Math.max(0, Number(member.salesAmount) || 0) : 0;
   const totalSales = uploadedTpPlusVat + manualSales;
 
-  const matchedSubs = scopedSubs.filter((d) => matchesSubmissionToMember(d, member));
-  const approvedEntries = matchedSubs.filter((d) => (d.approvalStatus || 'APPROVED').toUpperCase() === 'APPROVED');
-  const pendingEntries = matchedSubs.filter((d) => (d.approvalStatus || '').toUpperCase() === 'PENDING');
-  const rejectedEntries = matchedSubs.filter((d) => (d.approvalStatus || '').toUpperCase() === 'REJECTED');
+  const matchedSubs = scopedSubs.filter((s) => matchesSubmissionToMember(s, member));
+  let approvedJoma = 0;
+  let pendingJoma = 0;
+  let rejectedJoma = 0;
+  let approvedCount = 0;
+  let pendingCount = 0;
 
-  const approvedJoma = approvedEntries.reduce((acc, d) => acc + Math.max(0, Number(d.amount) || 0), 0);
-  const pendingJoma = pendingEntries.reduce((acc, d) => acc + Math.max(0, Number(d.amount) || 0), 0);
-  const rejectedJoma = rejectedEntries.reduce((acc, d) => acc + Math.max(0, Number(d.amount) || 0), 0);
+  for (const sub of matchedSubs) {
+    const amt = Math.max(0, Number(sub.amount) || 0);
+    const status = (sub.approvalStatus || 'APPROVED').toUpperCase();
+    if (status === 'APPROVED') {
+      approvedJoma += amt;
+      approvedCount += 1;
+    } else if (status === 'PENDING') {
+      pendingJoma += amt;
+      pendingCount += 1;
+    } else {
+      rejectedJoma += amt;
+    }
+  }
+
+  const dues = Math.max(0, totalSales - approvedJoma);
+  const advance = Math.max(0, approvedJoma - totalSales);
 
   return {
     memberId: member.id,
-    name: member.name,
-    code: member.code,
-    depot: member.depot,
-    area: member.area,
-    designation: member.designation,
-    phone: member.phone || '',
-    isActive: member.active ?? member.isActive ?? true,
-    memberCategory: isDistributionMember(member) ? 'distribution' : 'sales',
+    code: String(member.code || '').trim(),
+    name: String(member.name || '').trim(),
+    designation: String(member.designation || '').trim(),
+    area: String(member.area || '').trim(),
+    depot: String(member.depot || member.zone || '').trim(),
     uploadedTpSales,
-    uploadedTpPlusVat,
+    uploadedSales: uploadedTpPlusVat,
     manualSales,
     totalSales,
     approvedJoma,
     pendingJoma,
     rejectedJoma,
-    dues: Math.max(0, totalSales - approvedJoma),
-    advance: Math.max(0, approvedJoma - totalSales),
-    approvedCount: approvedEntries.length,
-    pendingCount: pendingEntries.length,
-  };
-}
-
-export function calculateDepotNetSummary(
-  members: Member[],
-  monthlySales: MonthlySalesRecord[],
-  submissions: MemberTakaJoma[],
-  selectedMonth: string,
-  scope: ReportScope = 'selected_month'
-): DepotNetSummary {
-  const salesMembers = members.filter((m) => !isDistributionMember(m));
-  const summaries = salesMembers.map((m) =>
-    calculateMemberSummary(m, monthlySales, submissions, selectedMonth, scope)
-  );
-  const scopedSubs =
-    scope === 'selected_month' && selectedMonth
-      ? submissions.filter((d) => !d.date || d.date.startsWith(selectedMonth))
-      : submissions;
-  const scopedSales =
-    scope === 'selected_month' && selectedMonth
-      ? monthlySales.filter((s) => s.yearMonth === selectedMonth)
-      : monthlySales;
-
-  const approvedEntries = scopedSubs.filter((d) => (d.approvalStatus || 'APPROVED').toUpperCase() === 'APPROVED');
-  const pendingEntries = scopedSubs.filter((d) => (d.approvalStatus || '').toUpperCase() === 'PENDING');
-
-  const totalDeposits = approvedEntries.reduce((acc, d) => acc + Math.max(0, Number(d.amount) || 0), 0);
-  const pendingDeposits = pendingEntries.reduce((acc, d) => acc + Math.max(0, Number(d.amount) || 0), 0);
-  const totalDues = summaries.reduce((acc, s) => acc + s.dues, 0);
-
-  const hasExplicitMpo = salesMembers.some((m) => isMpoDesignation(m.designation));
-  const hasAnyHierarchyRole = salesMembers.some(
-    (m) =>
-      isMpoDesignation(m.designation) ||
-      isAmDesignation(m.designation) ||
-      isAsmDesignation(m.designation) ||
-      isRscDesignation(m.designation) ||
-      isRsmDesignation(m.designation)
-  );
-
-  let allMpoTpPlusVatSales = 0;
-  if (hasExplicitMpo) {
-    const mpoIds = new Set(salesMembers.filter((m) => isMpoDesignation(m.designation)).map((m) => m.id));
-    allMpoTpPlusVatSales = summaries
-      .filter((s) => mpoIds.has(s.memberId))
-      .reduce((acc, s) => acc + Math.max(0, s.totalSales), 0);
-  } else if (hasAnyHierarchyRole) {
-    const managerIds = new Set(
-      salesMembers
-        .filter(
-          (m) =>
-            isAmDesignation(m.designation) ||
-            isAsmDesignation(m.designation) ||
-            isRscDesignation(m.designation) ||
-            isRsmDesignation(m.designation)
-        )
-        .map((m) => m.id)
-    );
-    allMpoTpPlusVatSales = summaries
-      .filter((s) => !managerIds.has(s.memberId))
-      .reduce((acc, s) => acc + Math.max(0, s.totalSales), 0);
-  } else {
-    allMpoTpPlusVatSales =
-      scopedSales.reduce((acc, s) => acc + Math.max(0, Number(s.tpPlusVat) || 0), 0) +
-      (scope === 'all_time' ? salesMembers.reduce((acc, m) => acc + Math.max(0, Number(m.salesAmount) || 0), 0) : 0);
-  }
-
-  return {
-    totalDeposits,
-    pendingDeposits,
-    totalSales: allMpoTpPlusVatSales,
-    totalDues,
-    netBalance: allMpoTpPlusVatSales,
-    approvedDepositCount: approvedEntries.length,
-    salesRecordCount: scopedSales.length,
-  };
-}
-
-export function buildAllDaSummaries(
-  allMembers: Member[],
-  monthlySales: MonthlySalesRecord[],
-  selectedMonth: string,
-  scope: ReportScope = 'selected_month'
-): DaAreaCommissionSummary[] {
-  const daMembers = [...allMembers]
-    .filter((m) => isDaDesignation(m.designation) || String(m.memberCategory || '').toLowerCase() === 'distribution')
-    .sort(compareMembersByHierarchy);
-
-  const salesDirectory = allMembers.filter((m) => !isDistributionMember(m));
-  const scopedSales =
-    scope === 'selected_month' && selectedMonth
-      ? monthlySales.filter((s) => s.yearMonth === selectedMonth)
-      : monthlySales;
-
-  return daMembers.map((daMember) => {
-    const cleanDaArea = normalizeText(daMember.area);
-    const daAreaLower = cleanDaArea.toLowerCase();
-    const daDepotLower = normalizeText(daMember.depot).toLowerCase();
-
-    if (!daAreaLower) {
-      return {
-        daMember,
-        area: '',
-        mpoRows: [],
-        totalMpoTpSales: 0,
-        totalMpoTpPlusVatSales: 0,
-        totalTwoPercentCommission: 0,
-      };
-    }
-
-    const areaMatched = salesDirectory.filter((candidate) => {
-      const candArea = normalizeText(candidate.area).toLowerCase();
-      if (candArea !== daAreaLower) return false;
-      if (!daDepotLower) return true;
-      const candDepot = normalizeText(candidate.depot).toLowerCase();
-      return !candDepot || candDepot === daDepotLower;
-    });
-
-    const explicitMpos = areaMatched.filter((m) => isMpoDesignation(m.designation));
-    const targetMpos = (
-      explicitMpos.length > 0
-        ? explicitMpos
-        : areaMatched.filter((m) => !isAmDesignation(m.designation) && !isAsmDesignation(m.designation) && !isRsmDesignation(m.designation))
-    ).sort(compareMembersByHierarchy);
-
-    const mpoRows: DaMpoCommissionRow[] = targetMpos.map((mpo) => {
-      const summary = calculateMemberSummary(mpo, scopedSales, [], selectedMonth, scope);
-      const tpPlusVatSales = Math.max(0, summary.totalSales);
-      return {
-        member: mpo,
-        tpSales: Math.max(0, summary.uploadedTpSales),
-        tpPlusVatSales,
-        twoPercentAmount: tpPlusVatSales * 0.02,
-      };
-    });
-
-    const totalMpoTpSales = mpoRows.reduce((acc, r) => acc + r.tpSales, 0);
-    const totalMpoTpPlusVatSales = mpoRows.reduce((acc, r) => acc + r.tpPlusVatSales, 0);
-
-    return {
-      daMember,
-      area: cleanDaArea,
-      mpoRows,
-      totalMpoTpSales,
-      totalMpoTpPlusVatSales,
-      totalTwoPercentCommission: totalMpoTpPlusVatSales * 0.02,
-    };
-  });
-}
-
-function matchKnownMobileBank(text: string): string | null {
-  const lower = text.toLowerCase();
-  for (const item of MOBILE_BANKING_OPTIONS) {
-    if (lower.includes(item.enName.toLowerCase()) || lower.includes(item.shortCode.toLowerCase())) {
-      return item.enName;
-    }
-  }
-  if (lower.includes('bkash') || lower.includes('bikash')) return 'bKash';
-  if (lower.includes('nagad') || lower.includes('nogod')) return 'Nagad';
-  if (lower.includes('rocket')) return 'Rocket';
-  if (lower.includes('upay')) return 'Upay';
-  return null;
-}
-
-function matchKnownBank(text: string): string | null {
-  const lower = text.toLowerCase();
-  for (const bank of ALL_BANKS) {
-    const base = bank.enName.replace(/\s+PLC$/i, '').replace(/\s+Ltd$/i, '').trim().toLowerCase();
-    if (lower.includes(bank.enName.toLowerCase()) || (base.length >= 4 && lower.includes(base))) {
-      return bank.enName;
-    }
-    if (bank.shortCode.length >= 3 && new RegExp(`\\b${bank.shortCode}\\b`, 'i').test(text)) {
-      return bank.enName;
-    }
-  }
-  return null;
-}
-
-export function classifyPaymentMethodLabel(rawName: string): { accountType: AccountType; channelLabel: string } {
-  const cleaned = rawName.trim();
-  const short = cleaned.split(' (')[0].trim();
-  if (!cleaned || short.toLowerCase() === 'cash' || cleaned.toLowerCase().includes('cash') || cleaned.includes('ক্যাশ')) {
-    return { accountType: 'cash', channelLabel: 'Cash' };
-  }
-  const mfs = matchKnownMobileBank(cleaned);
-  if (mfs) return { accountType: 'mobile_bank', channelLabel: mfs };
-  if (/mobile bank|mfs/i.test(cleaned)) {
-    return { accountType: 'mobile_bank', channelLabel: short || 'Mobile Bank' };
-  }
-  const bank = matchKnownBank(cleaned);
-  return { accountType: 'bank', channelLabel: bank || short || 'General Bank' };
-}
-
-export function buildAccountsBreakdown(
-  transactions: HisabTransaction[],
-  submissions: MemberTakaJoma[] = []
-): AccountsBreakdownSummary {
-  const subById = new Map(submissions.map((s) => [s.id, s]));
-  const seenSubIds = new Set<string>();
-
-  const makeTypeAcc = (accountType: AccountType, label: string): AccountTypeSummary => ({
-    accountType,
-    label,
-    txCount: 0,
-    income: 0,
-    expense: 0,
-    balance: 0,
-  });
-
-  const cashSummary = makeTypeAcc('cash', 'Cash');
-  const mobileBankSummary = makeTypeAcc('mobile_bank', 'Mobile Banking');
-  const bankSummary = makeTypeAcc('bank', 'Bank');
-
-  const mobileMap = new Map<string, AccountChannelTotal>();
-  const bankMap = new Map<string, AccountChannelTotal>();
-  const allMethodMap = new Map<string, AccountChannelTotal>();
-
-  const addChannel = (
-    map: Map<string, AccountChannelTotal>,
-    label: string,
-    accountType: AccountType,
-    isIncome: boolean,
-    amt: number
-  ) => {
-    const existing = map.get(label) || { label, accountType, txCount: 0, income: 0, expense: 0, balance: 0 };
-    existing.txCount += 1;
-    if (isIncome) existing.income += amt;
-    else existing.expense += amt;
-    existing.balance = existing.income - existing.expense;
-    map.set(label, existing);
-  };
-
-  for (const tx of transactions) {
-    if (tx.id.startsWith('taka_joma_')) {
-      seenSubIds.add(tx.id.replace('taka_joma_', ''));
-    }
-    const amt = Math.max(0, Number(tx.amount) || 0);
-    const isIncome = (tx.type || 'income').toLowerCase() === 'income';
-    const text = `${tx.note || ''} ${tx.category || ''}`;
-
-    let resolved: { accountType: AccountType; channelLabel: string };
-    if (tx.id.startsWith('taka_joma_')) {
-      const sub = subById.get(tx.id.replace('taka_joma_', ''));
-      if (sub?.bankName) {
-        resolved = classifyPaymentMethodLabel(sub.bankName);
-      } else {
-        resolved = classifyPaymentMethodLabel(text);
-      }
-    } else if (tx.account === 'cash') {
-      resolved = { accountType: 'cash', channelLabel: 'Cash' };
-    } else if (tx.account === 'mobile_bank') {
-      resolved = { accountType: 'mobile_bank', channelLabel: matchKnownMobileBank(text) || 'Mobile Bank' };
-    } else {
-      const matchedBank = matchKnownBank(text);
-      if (matchedBank) resolved = { accountType: 'bank', channelLabel: matchedBank };
-      else {
-        const matchedMfs = matchKnownMobileBank(text);
-        resolved = matchedMfs
-          ? { accountType: 'mobile_bank', channelLabel: matchedMfs }
-          : { accountType: 'bank', channelLabel: 'General Bank' };
-      }
-    }
-
-    const target =
-      resolved.accountType === 'cash'
-        ? cashSummary
-        : resolved.accountType === 'mobile_bank'
-          ? mobileBankSummary
-          : bankSummary;
-
-    target.txCount += 1;
-    if (isIncome) target.income += amt;
-    else target.expense += amt;
-    target.balance = target.income - target.expense;
-
-    addChannel(allMethodMap, resolved.channelLabel, resolved.accountType, isIncome, amt);
-
-    if (resolved.accountType === 'mobile_bank') {
-      addChannel(mobileMap, resolved.channelLabel, 'mobile_bank', isIncome, amt);
-    } else if (resolved.accountType === 'bank') {
-      addChannel(bankMap, resolved.channelLabel, 'bank', isIncome, amt);
-    }
-  }
-
-  for (const entry of submissions) {
-    if ((entry.approvalStatus || 'APPROVED').toUpperCase() !== 'APPROVED' || seenSubIds.has(entry.id)) {
-      continue;
-    }
-    const amt = Math.max(0, Number(entry.amount) || 0);
-    const resolved = entry.bankName
-      ? classifyPaymentMethodLabel(entry.bankName)
-      : { accountType: 'cash' as AccountType, channelLabel: 'Cash' };
-    const target =
-      resolved.accountType === 'cash'
-        ? cashSummary
-        : resolved.accountType === 'mobile_bank'
-          ? mobileBankSummary
-          : bankSummary;
-    target.txCount += 1;
-    target.income += amt;
-    target.balance = target.income - target.expense;
-
-    addChannel(allMethodMap, resolved.channelLabel, resolved.accountType, true, amt);
-
-    if (resolved.accountType === 'mobile_bank') {
-      addChannel(mobileMap, resolved.channelLabel, 'mobile_bank', true, amt);
-    } else if (resolved.accountType === 'bank') {
-      addChannel(bankMap, resolved.channelLabel, 'bank', true, amt);
-    }
-  }
-
-  const mobileBankChannels = [...mobileMap.values()].sort((a, b) => Math.abs(b.balance) - Math.abs(a.balance));
-  const bankWiseChannels = [...bankMap.values()].sort((a, b) => Math.abs(b.balance) - Math.abs(a.balance));
-  const paymentMethodTotals = [...allMethodMap.values()].sort((a, b) => Math.abs(b.balance) - Math.abs(a.balance));
-
-  return {
-    cashSummary,
-    mobileBankSummary,
-    bankSummary,
-    mobileBankChannels,
-    bankWiseChannels,
-    paymentMethodTotals,
-    totalAllBanksOnly: bankSummary.balance,
-    totalMobileAndBanks: mobileBankSummary.balance + bankSummary.balance,
-    totalIncome: cashSummary.income + mobileBankSummary.income + bankSummary.income,
-    totalExpense: cashSummary.expense + mobileBankSummary.expense + bankSummary.expense,
-    grandTotalBalance: cashSummary.balance + mobileBankSummary.balance + bankSummary.balance,
-  };
-}
-
-function calcPercent(approved: number, tpPlusVat: number): number {
-  if (tpPlusVat > 0) return Math.min(100, Math.max(0, Math.floor((approved / tpPlusVat) * 100)));
-  return approved > 0 ? 100 : 0;
-}
-
-function aggregateReportGroup(
-  key: string,
-  title: string,
-  leaderLabel: string,
-  items: MemberSalesDuesSummary[]
-): GroupedReportRow {
-  const totalTpSales = items.reduce((acc, i) => acc + i.uploadedTpSales, 0);
-  const totalTpPlusVat = items.reduce((acc, i) => acc + i.totalSales, 0);
-  const approvedJoma = items.reduce((acc, i) => acc + i.approvedJoma, 0);
-  const pendingJoma = items.reduce((acc, i) => acc + i.pendingJoma, 0);
-  return {
-    key,
-    title,
-    leaderLabel,
-    memberCount: items.length,
-    totalTpSales,
-    totalTpPlusVat,
-    approvedJoma,
-    pendingJoma,
-    dues: Math.max(0, totalTpPlusVat - approvedJoma),
-    advance: Math.max(0, approvedJoma - totalTpPlusVat),
-    collectionPercent: calcPercent(approvedJoma, totalTpPlusVat),
-    members: [...items].sort(compareSummaryByHierarchy),
+    approvedCount,
+    pendingCount,
+    dues,
+    advance,
+    collectionPercent: calcPercent(approvedJoma, totalSales),
   };
 }
 
@@ -655,46 +399,319 @@ export function buildScopedMemberSummaries(
   selectedMonth: string,
   scope: ReportScope
 ): MemberSalesDuesSummary[] {
-  return members
-    .filter((m) => !isDistributionMember(m))
-    .sort(compareMembersByHierarchy)
-    .map((m) => calculateMemberSummary(m, monthlySales, submissions, selectedMonth, scope));
+  const scopedSales =
+    scope === 'selected_month' && selectedMonth
+      ? monthlySales.filter((s) => s.yearMonth === selectedMonth)
+      : monthlySales;
+  const scopedSubs =
+    scope === 'selected_month' && selectedMonth
+      ? submissions.filter((s) => !s.date || s.date.startsWith(selectedMonth))
+      : submissions;
+
+  const summaries: MemberSalesDuesSummary[] = [];
+  const matchedSaleIds = new Set<string>();
+  const matchedSubIds = new Set<string>();
+
+  for (const member of members) {
+    const matchedSales = scopedSales.filter((s) => matchesSalesRecord(s, member.code, member.name));
+    matchedSales.forEach((s) => matchedSaleIds.add(s.id));
+
+    const matchedSubs = scopedSubs.filter((s) => matchesSubmissionToMember(s, member));
+    matchedSubs.forEach((s) => matchedSubIds.add(s.id));
+
+    if (!isDistributionMember(member)) {
+      summaries.push(calculateMemberSummary(member, scopedSales, scopedSubs, selectedMonth, scope));
+    }
+  }
+
+  const unmatchedSales = scopedSales.filter((s) => !matchedSaleIds.has(s.id));
+  const unmatchedSubs = scopedSubs.filter((s) => !matchedSubIds.has(s.id));
+
+  const extraGroups = new Map<
+    string,
+    { sales: MonthlySalesRecord[]; subs: MemberTakaJoma[] }
+  >();
+  const keyByName = new Map<string, string>();
+
+  const makeKey = (code: string, name: string) => {
+    const cc = String(code || '').trim().toUpperCase();
+    const cn = normalizeText(name).toUpperCase();
+    return cc ? `CODE:${cc}` : `NAME:${cn}`;
+  };
+
+  for (const sale of unmatchedSales) {
+    const key = makeKey(sale.code, sale.name);
+    if (!extraGroups.has(key)) extraGroups.set(key, { sales: [], subs: [] });
+    extraGroups.get(key)!.sales.push(sale);
+    const cn = normalizeText(sale.name).toUpperCase();
+    if (cn && !keyByName.has(cn)) keyByName.set(cn, key);
+  }
+
+  for (const sub of unmatchedSubs) {
+    const key = makeKey(sub.code, sub.name);
+    const cn = normalizeText(sub.name).toUpperCase();
+    const resolvedKey = extraGroups.has(key)
+      ? key
+      : (cn && keyByName.get(cn)) || (cn && extraGroups.has(`NAME:${cn}`) ? `NAME:${cn}` : key);
+    if (!extraGroups.has(resolvedKey)) extraGroups.set(resolvedKey, { sales: [], subs: [] });
+    extraGroups.get(resolvedKey)!.subs.push(sub);
+  }
+
+  for (const [key, pair] of extraGroups.entries()) {
+    const sampleCode =
+      pair.sales.find((s) => s.code)?.code || pair.subs.find((s) => s.code)?.code || '';
+    const sampleName =
+      pair.sales.find((s) => s.name)?.name || pair.subs.find((s) => s.name)?.name || sampleCode;
+    const sampleArea =
+      pair.sales.find((s) => s.area)?.area || pair.subs.find((s) => s.area)?.area || '';
+    const sampleDepot =
+      pair.sales.find((s) => s.zone)?.zone || pair.subs.find((s) => s.depot)?.depot || '';
+    const sampleDesig =
+      pair.sales.find((s) => s.designation)?.designation ||
+      pair.subs.find((s) => s.designation)?.designation ||
+      '';
+
+    const uploadedTpSales = pair.sales.reduce((a, s) => a + Math.max(0, Number(s.tpSales) || 0), 0);
+    const totalTpPlusVat = pair.sales.reduce((a, s) => a + Math.max(0, Number(s.tpPlusVat) || 0), 0);
+
+    let approvedJoma = 0;
+    let pendingJoma = 0;
+    let rejectedJoma = 0;
+    let approvedCount = 0;
+    let pendingCount = 0;
+
+    for (const sub of pair.subs) {
+      const amt = Math.max(0, Number(sub.amount) || 0);
+      const status = (sub.approvalStatus || 'APPROVED').toUpperCase();
+      if (status === 'APPROVED') {
+        approvedJoma += amt;
+        approvedCount += 1;
+      } else if (status === 'PENDING') {
+        pendingJoma += amt;
+        pendingCount += 1;
+      } else {
+        rejectedJoma += amt;
+      }
+    }
+
+    summaries.push({
+      memberId: `unlinked_${key}`,
+      code: sampleCode.trim(),
+      name: sampleName.trim() || sampleCode.trim(),
+      designation: sampleDesig.trim(),
+      area: sampleArea.trim(),
+      depot: sampleDepot.trim(),
+      uploadedTpSales,
+      uploadedSales: totalTpPlusVat,
+      manualSales: 0,
+      totalSales: totalTpPlusVat,
+      approvedJoma,
+      pendingJoma,
+      rejectedJoma,
+      approvedCount,
+      pendingCount,
+      dues: Math.max(0, totalTpPlusVat - approvedJoma),
+      advance: Math.max(0, approvedJoma - totalTpPlusVat),
+      collectionPercent: calcPercent(approvedJoma, totalTpPlusVat),
+    });
+  }
+
+  return summaries.sort((a, b) => {
+    if (b.dues !== a.dues) return b.dues - a.dues;
+    if (b.totalSales !== a.totalSales) return b.totalSales - a.totalSales;
+    return a.name.toLowerCase().localeCompare(b.name.toLowerCase());
+  });
 }
 
-export function buildMpoWiseReport(allItems: MemberSalesDuesSummary[]): {
-  items: MemberSalesDuesSummary[];
-  hasExplicitMpoMembers: boolean;
-} {
-  const hasExplicitMpo = allItems.some((i) => isMpoDesignation(i.designation));
-  const items = hasExplicitMpo ? allItems.filter((i) => isMpoDesignation(i.designation)) : allItems;
+export function calculateDepotNetSummary(
+  members: Member[],
+  monthlySales: MonthlySalesRecord[],
+  submissions: MemberTakaJoma[],
+  selectedMonth: string,
+  scope: ReportScope
+): DepotNetSummary {
+  const scopedSales =
+    scope === 'selected_month' && selectedMonth
+      ? monthlySales.filter((s) => s.yearMonth === selectedMonth)
+      : monthlySales;
+  const scopedSubs =
+    scope === 'selected_month' && selectedMonth
+      ? submissions.filter((s) => !s.date || s.date.startsWith(selectedMonth))
+      : submissions;
+
+  let totalDeposits = 0;
+  let pendingDeposits = 0;
+  let approvedDepositCount = 0;
+  for (const entry of scopedSubs) {
+    const amt = Math.max(0, Number(entry.amount) || 0);
+    const status = (entry.approvalStatus || 'APPROVED').toUpperCase();
+    if (status === 'APPROVED') {
+      totalDeposits += amt;
+      approvedDepositCount += 1;
+    } else if (status === 'PENDING') {
+      pendingDeposits += amt;
+    }
+  }
+
+  const summaries = buildScopedMemberSummaries(
+    members,
+    monthlySales,
+    submissions,
+    selectedMonth,
+    scope
+  );
+  const totalDues = summaries.reduce((acc, s) => acc + s.dues, 0);
+
+  const hasExplicitMpo = members.some((m) => isMpoDesignation(m.designation));
+  const hasHierarchyRole =
+    hasExplicitMpo ||
+    members.some(
+      (m) =>
+        isAmDesignation(m.designation) ||
+        isAsmDesignation(m.designation) ||
+        isRscDesignation(m.designation) ||
+        isRsmDesignation(m.designation)
+    );
+
+  let totalSales = 0;
+  if (hasExplicitMpo) {
+    const mpoIds = new Set(members.filter((m) => isMpoDesignation(m.designation)).map((m) => m.id));
+    totalSales = summaries
+      .filter((s) => mpoIds.has(s.memberId))
+      .reduce((acc, s) => acc + Math.max(0, s.totalSales), 0);
+  } else if (hasHierarchyRole) {
+    const mgrIds = new Set(
+      members
+        .filter(
+          (m) =>
+            isAmDesignation(m.designation) ||
+            isAsmDesignation(m.designation) ||
+            isRscDesignation(m.designation) ||
+            isRsmDesignation(m.designation)
+        )
+        .map((m) => m.id)
+    );
+    totalSales = summaries
+      .filter((s) => !mgrIds.has(s.memberId))
+      .reduce((acc, s) => acc + Math.max(0, s.totalSales), 0);
+  } else {
+    totalSales =
+      scopedSales.reduce((acc, s) => acc + Math.max(0, Number(s.tpPlusVat) || 0), 0) +
+      (scope === 'all_time'
+        ? members.reduce((acc, m) => acc + Math.max(0, Number(m.salesAmount) || 0), 0)
+        : 0);
+  }
+
   return {
-    items: [...items].sort(compareSummaryByHierarchy),
+    totalDeposits,
+    pendingDeposits,
+    totalSales,
+    totalDues,
+    netBalance: totalSales,
+    approvedDepositCount,
+    salesRecordCount: scopedSales.length,
+  };
+}
+
+function compareSummaryHierarchy(a: MemberSalesDuesSummary, b: MemberSalesDuesSummary): number {
+  return compareByTeamHierarchyFields(a, b);
+}
+
+function aggregateGroup(
+  key: string,
+  title: string,
+  leaderLabel: string,
+  items: MemberSalesDuesSummary[]
+): GroupedReportRow {
+  const totalTpSales = items.reduce((a, i) => a + i.uploadedTpSales, 0);
+  const totalTpPlusVat = items.reduce((a, i) => a + i.totalSales, 0);
+  const approvedJoma = items.reduce((a, i) => a + i.approvedJoma, 0);
+  const pendingJoma = items.reduce((a, i) => a + i.pendingJoma, 0);
+  const dues = Math.max(0, totalTpPlusVat - approvedJoma);
+  const advance = Math.max(0, approvedJoma - totalTpPlusVat);
+
+  return {
+    key,
+    title,
+    leaderLabel,
+    memberCount: items.length,
+    totalTpSales,
+    totalTpPlusVat,
+    approvedJoma,
+    pendingJoma,
+    dues,
+    advance,
+    collectionPercent: calcPercent(approvedJoma, totalTpPlusVat),
+    members: [...items].sort(compareSummaryHierarchy),
+  };
+}
+
+export function buildMpoWiseReport(
+  allItems: MemberSalesDuesSummary[],
+  onlyMpoDesignation = true
+): { items: MemberSalesDuesSummary[]; filteredByMpoDesignation: boolean; hasExplicitMpoMembers: boolean } {
+  const hasExplicitMpo = allItems.some((i) => isMpoDesignation(i.designation));
+  const filtered =
+    onlyMpoDesignation && hasExplicitMpo
+      ? allItems.filter((i) => isMpoDesignation(i.designation))
+      : [...allItems];
+  filtered.sort(compareSummaryHierarchy);
+  return {
+    items: filtered,
+    filteredByMpoDesignation: onlyMpoDesignation && hasExplicitMpo,
     hasExplicitMpoMembers: hasExplicitMpo,
   };
 }
 
+export function calculateMemberTotals(items: MemberSalesDuesSummary[]): ReportTotals {
+  const totalTpPlusVat = items.reduce((a, i) => a + i.totalSales, 0);
+  const approvedJoma = items.reduce((a, i) => a + i.approvedJoma, 0);
+  return {
+    rowCount: items.length,
+    memberCount: items.length,
+    totalTpSales: items.reduce((a, i) => a + i.uploadedTpSales, 0),
+    totalTpPlusVat,
+    approvedJoma,
+    pendingJoma: items.reduce((a, i) => a + i.pendingJoma, 0),
+    dues: items.reduce((a, i) => a + i.dues, 0),
+    advance: items.reduce((a, i) => a + i.advance, 0),
+    collectionPercent: calcPercent(approvedJoma, totalTpPlusVat),
+  };
+}
+
 export function buildAsmDepotWiseReport(allItems: MemberSalesDuesSummary[]): GroupedReportRow[] {
+  if (allItems.length === 0) return [];
   const groups = new Map<string, MemberSalesDuesSummary[]>();
   for (const item of allItems) {
     const cleanDepot = normalizeText(item.depot);
     const key = cleanDepot ? `ASM_DEPOT:${cleanDepot.toLowerCase()}` : 'UNASSIGNED';
-    const arr = groups.get(key) || [];
-    arr.push(item);
-    groups.set(key, arr);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push(item);
   }
+
   return [...groups.entries()]
     .map(([key, items]) => {
-      const displayDepot = items.find((i) => normalizeText(i.depot))?.depot || 'Unassigned Depot';
-      const asmLeaders = [...new Set(items.filter((i) => isAsmDesignation(i.designation)).map((i) => i.name))];
-      const rscLeaders = [...new Set(items.filter((i) => isRscDesignation(i.designation)).map((i) => i.name))];
-      const rsmLeaders = [...new Set(items.filter((i) => isRsmDesignation(i.designation)).map((i) => i.name))];
-      const areas = new Set(items.map((i) => normalizeText(i.area).toLowerCase()).filter(Boolean));
+      const displayDepot =
+        items.map((i) => normalizeText(i.depot)).find(Boolean) || 'Unassigned Depot';
+      const asms = [...new Set(items.filter((i) => isAsmDesignation(i.designation)).map((i) => i.name))];
+      const rscs = [...new Set(items.filter((i) => isRscDesignation(i.designation)).map((i) => i.name))];
+      const rsms = [...new Set(items.filter((i) => isRsmDesignation(i.designation)).map((i) => i.name))];
+      const areaCount = new Set(
+        items.map((i) => normalizeText(i.area).toLowerCase()).filter(Boolean)
+      ).size;
+
       const parts: string[] = [];
-      if (asmLeaders.length) parts.push(`ASM: ${asmLeaders.join(', ')}`);
-      if (rscLeaders.length) parts.push(`RSC: ${rscLeaders.join(', ')}`);
-      if (rsmLeaders.length) parts.push(`RSM: ${rsmLeaders.join(', ')}`);
-      if (areas.size) parts.push(`${areas.size} ${areas.size === 1 ? 'Area' : 'Areas'}`);
-      return aggregateReportGroup(key, displayDepot, parts.join(' · ') || 'Depot Consolidated Summary', items);
+      if (asms.length) parts.push(`ASM: ${asms.join(', ')}`);
+      if (rscs.length) parts.push(`RSC: ${rscs.join(', ')}`);
+      if (rsms.length) parts.push(`RSM: ${rsms.join(', ')}`);
+      if (areaCount > 0) parts.push(`${areaCount} ${areaCount === 1 ? 'Area' : 'Areas'}`);
+
+      return aggregateGroup(
+        key,
+        displayDepot,
+        parts.length > 0 ? parts.join(' • ') : 'Depot Consolidated Summary',
+        items
+      );
     })
     .sort((a, b) => b.totalTpPlusVat - a.totalTpPlusVat || b.dues - a.dues || a.title.localeCompare(b.title));
 }
@@ -709,7 +726,7 @@ export function buildAsmNameWiseReport(
     return {
       rows: buildAsmDepotWiseReport(allItems),
       hasExplicitAsmMembers: false,
-      fallbackNotice: "No member has 'ASM' designation assigned yet — showing depot-wise totals instead.",
+      fallbackNotice: "No member has the 'ASM' designation assigned yet — showing depot-wise totals instead.",
     };
   }
 
@@ -719,187 +736,321 @@ export function buildAsmNameWiseReport(
     if (d) asmCountByDepot.set(d, (asmCountByDepot.get(d) || 0) + 1);
   }
 
-  const rows = asmItems.map((asm) => {
-    const dLower = normalizeText(asm.depot).toLowerCase();
-    const aLower = normalizeText(asm.area).toLowerCase();
-    let matched: MemberSalesDuesSummary[] = [asm];
-    if (scopeMode === 'depot_team') {
-      const sameDepotAsmCount = dLower ? asmCountByDepot.get(dLower) || 0 : 0;
-      const team =
-        sameDepotAsmCount > 1 && dLower && aLower
-          ? allItems.filter(
-              (x) =>
-                normalizeText(x.depot).toLowerCase() === dLower &&
-                normalizeText(x.area).toLowerCase() === aLower
-            )
-          : dLower
-            ? allItems.filter((x) => normalizeText(x.depot).toLowerCase() === dLower)
-            : aLower
-              ? allItems.filter((x) => normalizeText(x.area).toLowerCase() === aLower)
-              : [asm];
-      const byId = new Map<string, MemberSalesDuesSummary>();
-      for (const m of [asm, ...team]) byId.set(m.memberId, m);
-      matched = [...byId.values()];
+  const itemsByDepot = new Map<string, MemberSalesDuesSummary[]>();
+  const itemsByArea = new Map<string, MemberSalesDuesSummary[]>();
+  const itemsByDepotArea = new Map<string, MemberSalesDuesSummary[]>();
+  if (scopeMode === 'depot_team') {
+    for (const item of allItems) {
+      const d = normalizeText(item.depot).toLowerCase();
+      const a = normalizeText(item.area).toLowerCase();
+      if (d) {
+        if (!itemsByDepot.has(d)) itemsByDepot.set(d, []);
+        itemsByDepot.get(d)!.push(item);
+      }
+      if (a) {
+        if (!itemsByArea.has(a)) itemsByArea.set(a, []);
+        itemsByArea.get(a)!.push(item);
+      }
+      if (d && a) {
+        const daKey = `${d}||${a}`;
+        if (!itemsByDepotArea.has(daKey)) itemsByDepotArea.set(daKey, []);
+        itemsByDepotArea.get(daKey)!.push(item);
+      }
     }
-    const metaParts: string[] = [];
-    if (asm.code) metaParts.push(`Code: ${asm.code}`);
-    if (asm.depot) metaParts.push(asm.depot);
-    if (asm.area) metaParts.push(asm.area);
-    return aggregateReportGroup(
-      `ASM_${asm.memberId}`,
-      asm.name,
-      metaParts.join(' · ') || 'ASM',
-      matched
-    );
-  });
+  }
 
-  return {
-    rows: rows.sort((a, b) => b.totalTpPlusVat - a.totalTpPlusVat || b.dues - a.dues || a.title.localeCompare(b.title)),
-    hasExplicitAsmMembers: true,
-  };
+  const rows = asmItems
+    .map((asm) => {
+      const d = normalizeText(asm.depot);
+      const a = normalizeText(asm.area);
+      const dLower = d.toLowerCase();
+      const aLower = a.toLowerCase();
+
+      let matched = [asm];
+      if (scopeMode === 'depot_team') {
+        const sameDepotCount = dLower ? asmCountByDepot.get(dLower) || 0 : 0;
+        const team =
+          sameDepotCount > 1 && dLower && aLower
+            ? itemsByDepotArea.get(`${dLower}||${aLower}`) || []
+            : dLower
+              ? itemsByDepot.get(dLower) || []
+              : aLower
+                ? itemsByArea.get(aLower) || []
+                : [asm];
+        const dedup = new Map<string, MemberSalesDuesSummary>();
+        [asm, ...team].forEach((m) => dedup.set(m.memberId, m));
+        matched = [...dedup.values()];
+      }
+
+      const meta: string[] = [];
+      if (asm.code) meta.push(`Code: ${asm.code}`);
+      if (d) meta.push(`Depot: ${d}`);
+      if (a) meta.push(`Area: ${a}`);
+      if (meta.length === 0) meta.push('ASM');
+
+      return aggregateGroup(`ASM_NAME:${asm.memberId}`, asm.name, meta.join(' • '), matched);
+    })
+    .sort((a, b) => b.totalTpPlusVat - a.totalTpPlusVat || b.dues - a.dues || a.title.localeCompare(b.title));
+
+  return { rows, hasExplicitAsmMembers: true };
 }
 
 export function buildAreaRoleWiseReport(
   allItems: MemberSalesDuesSummary[],
   roleFilter: AreaManagerRoleFilter = 'ALL'
 ): { rows: GroupedReportRow[]; hasExplicitRoleMembers: boolean; fallbackShowingAllAreas: boolean } {
-  const matchesRole = (desig: string) => {
-    if (roleFilter === 'RSM') return isRsmDesignation(desig);
-    if (roleFilter === 'RSC') return isRscDesignation(desig);
-    if (roleFilter === 'AM') return isAmDesignation(desig);
-    return isRsmDesignation(desig) || isRscDesignation(desig) || isAmDesignation(desig);
+  if (allItems.length === 0) {
+    return { rows: [], hasExplicitRoleMembers: false, fallbackShowingAllAreas: false };
+  }
+
+  const matchesRole = (item: MemberSalesDuesSummary) => {
+    switch (roleFilter) {
+      case 'ALL':
+        return (
+          isRsmDesignation(item.designation) ||
+          isRscDesignation(item.designation) ||
+          isAmDesignation(item.designation)
+        );
+      case 'RSM':
+        return isRsmDesignation(item.designation);
+      case 'RSC':
+        return isRscDesignation(item.designation);
+      case 'AM':
+        return isAmDesignation(item.designation);
+    }
   };
 
-  const hasExplicitRoleMembers = allItems.some((i) => matchesRole(i.designation));
+  const matchingMembers = allItems.filter(matchesRole);
+  const hasExplicit = matchingMembers.length > 0;
+
   const groups = new Map<string, MemberSalesDuesSummary[]>();
+  const allDepotLeaders = new Map<string, MemberSalesDuesSummary[]>();
 
   for (const item of allItems) {
     const cleanArea = normalizeText(item.area);
-    const cleanDepot = normalizeText(item.depot);
+    const cleanDepotLower = normalizeText(item.depot).toLowerCase();
+    if (!cleanArea && cleanDepotLower) {
+      if (!allDepotLeaders.has(cleanDepotLower)) allDepotLeaders.set(cleanDepotLower, []);
+      allDepotLeaders.get(cleanDepotLower)!.push(item);
+    }
     const key = cleanArea
       ? `AREA:${cleanArea.toLowerCase()}`
-      : matchesRole(item.designation)
+      : isAmDesignation(item.designation) ||
+          isRscDesignation(item.designation) ||
+          isRsmDesignation(item.designation)
         ? `ROLE:${normalizeText(item.name).toLowerCase()}`
-        : cleanDepot
-          ? `DEPOT:${cleanDepot.toLowerCase()}`
-          : 'UNASSIGNED';
-    const arr = groups.get(key) || [];
-    arr.push(item);
-    groups.set(key, arr);
+        : 'UNASSIGNED';
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push(item);
   }
 
-  const rows = [...groups.entries()]
-    .filter(([, groupItems]) => {
-      if (roleFilter === 'ALL' || !hasExplicitRoleMembers) return true;
-      return groupItems.some((i) => matchesRole(i.designation));
-    })
+  const depotLeadersByRole = new Map<string, MemberSalesDuesSummary[]>();
+  for (const m of matchingMembers) {
+    const a = normalizeText(m.area);
+    const dLower = normalizeText(m.depot).toLowerCase();
+    if (!a && dLower) {
+      if (!depotLeadersByRole.has(dLower)) depotLeadersByRole.set(dLower, []);
+      depotLeadersByRole.get(dLower)!.push(m);
+    }
+  }
+
+  const allEntries = [...groups.entries()];
+  const filteredEntries =
+    roleFilter === 'ALL' || !hasExplicit
+      ? allEntries
+      : allEntries.filter(([, groupItems]) => {
+          const direct = groupItems.some(matchesRole);
+          const depots = groupItems.map((i) => normalizeText(i.depot).toLowerCase()).filter(Boolean);
+          const depotMatch = depots.some((d) => (depotLeadersByRole.get(d) || []).length > 0);
+          return direct || depotMatch;
+        });
+
+  const effectiveEntries = filteredEntries.length > 0 ? filteredEntries : allEntries;
+
+  const rows = effectiveEntries
     .map(([key, groupItems]) => {
-      const displayArea = groupItems.find((i) => normalizeText(i.area))?.area;
-      const roleLeaders = [...new Set(groupItems.filter((i) => matchesRole(i.designation)).map((i) => `${i.designation || 'Lead'}: ${i.name}`))];
-      const title = displayArea || groupItems.find((i) => matchesRole(i.designation))?.name || groupItems.find((i) => i.depot)?.depot || 'Unassigned Area';
-      const depots = [...new Set(groupItems.map((i) => i.depot).filter(Boolean))];
+      const displayArea = groupItems.map((i) => normalizeText(i.area)).find(Boolean);
+      const depotsLower = [
+        ...new Set(groupItems.map((i) => normalizeText(i.depot).toLowerCase()).filter(Boolean)),
+      ];
+      const depotLeaders = depotsLower.flatMap((d) => allDepotLeaders.get(d) || []);
+      const combined = [...groupItems, ...depotLeaders];
+
+      const rsmLeaders = [
+        ...new Set(combined.filter((i) => isRsmDesignation(i.designation)).map((i) => i.name)),
+      ];
+      const rscLeaders = [
+        ...new Set(combined.filter((i) => isRscDesignation(i.designation)).map((i) => i.name)),
+      ];
+      const amLeaders = [
+        ...new Set(combined.filter((i) => isAmDesignation(i.designation)).map((i) => i.name)),
+      ];
+
+      const title =
+        displayArea || rsmLeaders[0] || rscLeaders[0] || amLeaders[0] || 'Unassigned Area';
+
+      const parts: string[] = [];
+      if (rsmLeaders.length && (roleFilter === 'ALL' || roleFilter === 'RSM')) {
+        parts.push(`RSM: ${rsmLeaders.join(', ')}`);
+      }
+      if (rscLeaders.length && (roleFilter === 'ALL' || roleFilter === 'RSC')) {
+        parts.push(`RSC: ${rscLeaders.join(', ')}`);
+      }
+      if (amLeaders.length && (roleFilter === 'ALL' || roleFilter === 'AM')) {
+        parts.push(`AM: ${amLeaders.join(', ')}`);
+      }
+
+      const depotsDisplay = [...new Set(groupItems.map((i) => i.depot).filter(Boolean))];
       const leaderLabel =
-        roleLeaders.length > 0
-          ? roleLeaders.join(' · ')
-          : depots.length > 0
-            ? `Depot: ${depots.join(', ')}`
-            : 'Area Group';
-      return aggregateReportGroup(key, title, leaderLabel, groupItems);
+        parts.length > 0
+          ? parts.join(' • ')
+          : depotsDisplay.length > 0
+            ? `Depot: ${depotsDisplay.join(', ')}`
+            : `${roleFilter} / Area Group`;
+
+      return aggregateGroup(key, title, leaderLabel, groupItems);
     })
     .sort((a, b) => b.totalTpPlusVat - a.totalTpPlusVat || b.dues - a.dues || a.title.localeCompare(b.title));
 
   return {
     rows,
-    hasExplicitRoleMembers,
-    fallbackShowingAllAreas: roleFilter !== 'ALL' && !hasExplicitRoleMembers,
+    hasExplicitRoleMembers: hasExplicit,
+    fallbackShowingAllAreas: roleFilter !== 'ALL' && !hasExplicit,
   };
 }
 
 export function buildRegionWiseReport(allItems: MemberSalesDuesSummary[]): GroupedReportRow[] {
+  if (allItems.length === 0) return [];
   const groups = new Map<string, MemberSalesDuesSummary[]>();
   for (const item of allItems) {
     const cleanDepot = normalizeText(item.depot);
     const key = cleanDepot ? `REGION:${cleanDepot.toLowerCase()}` : 'UNASSIGNED';
-    const arr = groups.get(key) || [];
-    arr.push(item);
-    groups.set(key, arr);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push(item);
   }
+
   return [...groups.entries()]
     .map(([key, items]) => {
-      const displayRegion = items.find((i) => normalizeText(i.depot))?.depot || 'Unassigned Region / Depot';
-      const rmLeaders = [...new Set(items.filter((i) => isRsmDesignation(i.designation)).map((i) => i.name))];
-      const areaCount = new Set(items.map((i) => normalizeText(i.area).toLowerCase()).filter(Boolean)).size;
+      const displayRegion =
+        items.map((i) => normalizeText(i.depot)).find(Boolean) || 'Unassigned Region / Depot';
+      const rms = [
+        ...new Set(items.filter((i) => isRsmDesignation(i.designation)).map((i) => i.name)),
+      ];
+      const areaCount = new Set(
+        items.map((i) => normalizeText(i.area).toLowerCase()).filter(Boolean)
+      ).size;
       const parts: string[] = [];
-      if (rmLeaders.length) parts.push(`RM: ${rmLeaders.join(', ')}`);
+      if (rms.length) parts.push(`RM: ${rms.join(', ')}`);
       if (areaCount > 0) parts.push(`${areaCount} ${areaCount === 1 ? 'Area' : 'Areas'}`);
-      return aggregateReportGroup(key, displayRegion, parts.join(' · ') || 'Region / Depot Summary', items);
+
+      return aggregateGroup(
+        key,
+        displayRegion,
+        parts.length > 0 ? parts.join(' • ') : 'Region / Depot Summary',
+        items
+      );
     })
     .sort((a, b) => b.totalTpPlusVat - a.totalTpPlusVat || b.dues - a.dues || a.title.localeCompare(b.title));
 }
 
-export function calculateMemberTotals(items: MemberSalesDuesSummary[]): ReportTotals {
-  const totalTpPlusVat = items.reduce((acc, i) => acc + i.totalSales, 0);
-  const approvedJoma = items.reduce((acc, i) => acc + i.approvedJoma, 0);
-  return {
-    rowCount: items.length,
-    memberCount: items.length,
-    totalTpSales: items.reduce((acc, i) => acc + i.uploadedTpSales, 0),
-    totalTpPlusVat,
-    approvedJoma,
-    pendingJoma: items.reduce((acc, i) => acc + i.pendingJoma, 0),
-    dues: items.reduce((acc, i) => acc + i.dues, 0),
-    advance: items.reduce((acc, i) => acc + i.advance, 0),
-    collectionPercent: calcPercent(approvedJoma, totalTpPlusVat),
-  };
-}
-
-export function calculateGroupTotals(rows: GroupedReportRow[]): ReportTotals {
-  const totalTpPlusVat = rows.reduce((acc, r) => acc + r.totalTpPlusVat, 0);
-  const approvedJoma = rows.reduce((acc, r) => acc + r.approvedJoma, 0);
-  return {
-    rowCount: rows.length,
-    memberCount: rows.reduce((acc, r) => acc + r.memberCount, 0),
-    totalTpSales: rows.reduce((acc, r) => acc + r.totalTpSales, 0),
-    totalTpPlusVat,
-    approvedJoma,
-    pendingJoma: rows.reduce((acc, r) => acc + r.pendingJoma, 0),
-    dues: rows.reduce((acc, r) => acc + r.dues, 0),
-    advance: rows.reduce((acc, r) => acc + r.advance, 0),
-    collectionPercent: calcPercent(approvedJoma, totalTpPlusVat),
-  };
-}
-
-export function buildGroupedReports(
+export function buildAllDaSummaries(
   members: Member[],
   monthlySales: MonthlySalesRecord[],
-  submissions: MemberTakaJoma[],
   selectedMonth: string,
-  scope: ReportScope,
-  groupBy: 'area' | 'region'
-): GroupedReportRow[] {
-  const allItems = buildScopedMemberSummaries(members, monthlySales, submissions, selectedMonth, scope);
-  return groupBy === 'area' ? buildAreaRoleWiseReport(allItems, 'ALL').rows : buildRegionWiseReport(allItems);
+  scope: ReportScope
+): DaAreaCommissionSummary[] {
+  const daMembers = members
+    .filter((m) => isDaDesignation(m.designation))
+    .sort(compareMembersByHierarchy);
+
+  const salesDirectory = members.filter((m) => !isDistributionMember(m));
+
+  return daMembers.map((daMember) => {
+    const cleanArea = normalizeText(daMember.area);
+    const areaLower = cleanArea.toLowerCase();
+    const depotLower = normalizeText(daMember.depot || daMember.zone).toLowerCase();
+
+    if (!areaLower) {
+      return {
+        daMember,
+        area: '',
+        mpoRows: [],
+        totalMpoTpSales: 0,
+        totalMpoTpPlusVatSales: 0,
+        totalTwoPercentCommission: 0,
+      };
+    }
+
+    const areaMatched = salesDirectory.filter((cand) => {
+      const candArea = normalizeText(cand.area).toLowerCase();
+      if (candArea !== areaLower) return false;
+      if (!depotLower) return true;
+      const candDepot = normalizeText(cand.depot || cand.zone).toLowerCase();
+      return !candDepot || candDepot === depotLower;
+    });
+
+    const explicitMpos = areaMatched.filter((m) => isMpoDesignation(m.designation));
+    const targetMpos =
+      explicitMpos.length > 0
+        ? explicitMpos
+        : areaMatched.filter(
+            (m) => !isAmDesignation(m.designation) && !isDepotLeaderDesignation(m.designation)
+          );
+
+    const sortedMpos = [...targetMpos].sort(compareMembersByHierarchy);
+    const mpoRows: DaMpoCommissionRow[] = sortedMpos.map((mpo) => {
+      const summary = calculateMemberSummary(mpo, monthlySales, [], selectedMonth, scope);
+      const tpPlusVat = Math.max(0, summary.totalSales);
+      return {
+        member: mpo,
+        tpSales: Math.max(0, summary.uploadedTpSales),
+        tpPlusVatSales: tpPlusVat,
+        twoPercentAmount: tpPlusVat * 0.02,
+      };
+    });
+
+    const totalMpoTpSales = mpoRows.reduce((a, r) => a + r.tpSales, 0);
+    const totalMpoTpPlusVatSales = mpoRows.reduce((a, r) => a + r.tpPlusVatSales, 0);
+
+    return {
+      daMember,
+      area: cleanArea,
+      mpoRows,
+      totalMpoTpSales,
+      totalMpoTpPlusVatSales,
+      totalTwoPercentCommission: totalMpoTpPlusVatSales * 0.02,
+    };
+  });
 }
 
-export function buildDayWiseDepositSummaries(submissions: MemberTakaJoma[]): DayWiseDepositSummary[] {
-  const valid = submissions.filter((s) => (s.approvalStatus || 'APPROVED').toUpperCase() !== 'REJECTED');
+export function buildDayWiseDepositSummaries(
+  submissions: MemberTakaJoma[]
+): DayWiseDepositSummary[] {
   const byDate = new Map<string, MemberTakaJoma[]>();
-  for (const s of valid) {
-    const key = (s.date || '').trim() || 'Unknown';
-    const arr = byDate.get(key) || [];
-    arr.push(s);
-    byDate.set(key, arr);
+  for (const sub of submissions) {
+    if ((sub.approvalStatus || 'APPROVED').toUpperCase() === 'REJECTED') continue;
+    const key = String(sub.date || '').trim() || 'Unknown';
+    if (!byDate.has(key)) byDate.set(key, []);
+    byDate.get(key)!.push(sub);
   }
+
   return [...byDate.entries()]
     .sort((a, b) => b[0].localeCompare(a[0]))
     .map(([date, entries]) => {
-      const approved = entries.filter((e) => (e.approvalStatus || 'APPROVED').toUpperCase() === 'APPROVED');
-      const pending = entries.filter((e) => (e.approvalStatus || '').toUpperCase() === 'PENDING');
-      const approvedAmount = approved.reduce((acc, e) => acc + Math.max(0, Number(e.amount) || 0), 0);
-      const pendingAmount = pending.reduce((acc, e) => acc + Math.max(0, Number(e.amount) || 0), 0);
-      const memberKeys = new Set(
-        entries.map((e) => (e.memberId || e.code || e.name || '').trim().toLowerCase()).filter(Boolean)
+      const approved = entries.filter(
+        (e) => (e.approvalStatus || 'APPROVED').toUpperCase() === 'APPROVED'
       );
+      const pending = entries.filter(
+        (e) => (e.approvalStatus || '').toUpperCase() === 'PENDING'
+      );
+      const approvedAmount = approved.reduce((a, e) => a + Math.max(0, Number(e.amount) || 0), 0);
+      const pendingAmount = pending.reduce((a, e) => a + Math.max(0, Number(e.amount) || 0), 0);
+      const memberKeys = new Set(
+        entries
+          .map((e) => String(e.memberId || e.code || e.name || '').trim().toLowerCase())
+          .filter(Boolean)
+      );
+
       return {
         date,
         approvedAmount,
@@ -912,4 +1063,227 @@ export function buildDayWiseDepositSummaries(submissions: MemberTakaJoma[]): Day
         entries,
       };
     });
+}
+
+export function classifyPaymentMethodLabel(rawName: string): {
+  accountType: AccountType;
+  channelLabel: string;
+} {
+  const cleaned = String(rawName || '').trim();
+  const shortLabel = cleaned.split(' (')[0].trim();
+  const lower = cleaned.toLowerCase();
+
+  if (
+    !cleaned ||
+    shortLabel.toLowerCase() === 'cash' ||
+    lower.includes('cash') ||
+    cleaned.includes('ক্যাশ')
+  ) {
+    return { accountType: 'cash', channelLabel: 'Cash' };
+  }
+
+  for (const opt of MOBILE_BANKING_OPTIONS) {
+    if (
+      lower.includes(opt.enName.toLowerCase()) ||
+      lower.includes(opt.shortCode.toLowerCase())
+    ) {
+      return { accountType: 'mobile_bank', channelLabel: opt.enName };
+    }
+  }
+  if (lower.includes('bikash') || lower.includes('bkash')) {
+    return { accountType: 'mobile_bank', channelLabel: 'Bkash' };
+  }
+  if (lower.includes('nogod') || lower.includes('nagad')) {
+    return { accountType: 'mobile_bank', channelLabel: 'Nagad' };
+  }
+  if (lower.includes('ibbl') || lower.includes('islami bank')) {
+    return { accountType: 'bank', channelLabel: 'IBBL' };
+  }
+  if (lower.includes('transfer')) {
+    return { accountType: 'bank', channelLabel: 'Transfer' };
+  }
+
+  for (const bank of ALL_BANKS) {
+    const shortLower = bank.shortCode.toLowerCase();
+    if (
+      lower.includes(bank.enName.toLowerCase()) ||
+      (shortLower.length >= 3 && new RegExp(`\\b${shortLower}\\b`, 'i').test(cleaned))
+    ) {
+      return { accountType: 'bank', channelLabel: bank.enName };
+    }
+  }
+
+  return { accountType: 'bank', channelLabel: 'Transfer' };
+}
+
+export function buildAccountsBreakdown(
+  transactions: HisabTransaction[],
+  submissions: MemberTakaJoma[] = []
+): AccountsBreakdownSummary {
+  const subById = new Map(submissions.map((s) => [s.id, s]));
+
+  let cashCount = 0;
+  let cashIncome = 0;
+  let cashExpense = 0;
+  let mobileCount = 0;
+  let mobileIncome = 0;
+  let mobileExpense = 0;
+  let bankCount = 0;
+  let bankIncome = 0;
+  let bankExpense = 0;
+
+  const mobileMap = new Map<string, AccountChannelTotal>();
+  const bankMap = new Map<string, AccountChannelTotal>();
+  const paymentMethodMap = new Map<string, AccountChannelTotal>();
+  const seenSubIds = new Set<string>();
+
+  const bumpChannel = (
+    map: Map<string, AccountChannelTotal>,
+    label: string,
+    accountType: AccountType,
+    isIncome: boolean,
+    amount: number
+  ) => {
+    const prev = map.get(label) || {
+      label,
+      accountType,
+      txCount: 0,
+      income: 0,
+      expense: 0,
+      balance: 0,
+    };
+    prev.txCount += 1;
+    if (isIncome) prev.income += amount;
+    else prev.expense += amount;
+    prev.balance = prev.income - prev.expense;
+    map.set(label, prev);
+  };
+
+  for (const tx of transactions) {
+    if (tx.id.startsWith('taka_joma_')) {
+      seenSubIds.add(tx.id.replace('taka_joma_', ''));
+    }
+    const amount = Math.max(0, Number(tx.amount) || 0);
+    const isIncome = (tx.type || 'income') === 'income';
+    const linkedSub = tx.id.startsWith('taka_joma_')
+      ? subById.get(tx.id.replace('taka_joma_', ''))
+      : undefined;
+
+    let resolved: { accountType: AccountType; channelLabel: string };
+    if (linkedSub?.bankName) {
+      resolved = classifyPaymentMethodLabel(linkedSub.bankName);
+    } else if (tx.account === 'cash') {
+      resolved = { accountType: 'cash', channelLabel: 'Cash' };
+    } else {
+      const candidate = classifyPaymentMethodLabel(`${tx.note || ''} ${tx.category || ''}`);
+      resolved =
+        candidate.channelLabel === 'Cash'
+          ? tx.account === 'mobile_bank'
+            ? { accountType: 'mobile_bank', channelLabel: 'Bkash' }
+            : { accountType: 'bank', channelLabel: 'Transfer' }
+          : candidate;
+    }
+
+    if (resolved.accountType === 'cash') {
+      cashCount += 1;
+      if (isIncome) cashIncome += amount;
+      else cashExpense += amount;
+    } else if (resolved.accountType === 'mobile_bank') {
+      mobileCount += 1;
+      if (isIncome) mobileIncome += amount;
+      else mobileExpense += amount;
+      bumpChannel(mobileMap, resolved.channelLabel, 'mobile_bank', isIncome, amount);
+    } else {
+      bankCount += 1;
+      if (isIncome) bankIncome += amount;
+      else bankExpense += amount;
+      bumpChannel(bankMap, resolved.channelLabel, 'bank', isIncome, amount);
+    }
+
+    bumpChannel(paymentMethodMap, resolved.channelLabel, resolved.accountType, isIncome, amount);
+  }
+
+  for (const dep of submissions) {
+    if ((dep.approvalStatus || 'APPROVED').toUpperCase() !== 'APPROVED' || seenSubIds.has(dep.id)) {
+      continue;
+    }
+    const resolved = dep.bankName
+      ? classifyPaymentMethodLabel(dep.bankName)
+      : { accountType: 'cash' as const, channelLabel: 'Cash' };
+    bumpChannel(
+      paymentMethodMap,
+      resolved.channelLabel,
+      resolved.accountType,
+      true,
+      Math.max(0, Number(dep.amount) || 0)
+    );
+  }
+
+  const cashSummary: AccountTypeSummary = {
+    accountType: 'cash',
+    txCount: cashCount,
+    income: cashIncome,
+    expense: cashExpense,
+    balance: cashIncome - cashExpense,
+  };
+  const mobileBankSummary: AccountTypeSummary = {
+    accountType: 'mobile_bank',
+    txCount: mobileCount,
+    income: mobileIncome,
+    expense: mobileExpense,
+    balance: mobileIncome - mobileExpense,
+  };
+  const bankSummary: AccountTypeSummary = {
+    accountType: 'bank',
+    txCount: bankCount,
+    income: bankIncome,
+    expense: bankExpense,
+    balance: bankIncome - bankExpense,
+  };
+
+  return {
+    cashSummary,
+    mobileBankSummary,
+    bankSummary,
+    mobileBankChannels: [...mobileMap.values()].sort(
+      (a, b) => Math.abs(b.balance) - Math.abs(a.balance)
+    ),
+    bankWiseChannels: [...bankMap.values()].sort(
+      (a, b) => Math.abs(b.balance) - Math.abs(a.balance)
+    ),
+    paymentMethodTotals: [...paymentMethodMap.values()].sort(
+      (a, b) => Math.abs(b.balance) - Math.abs(a.balance)
+    ),
+    totalAllBanksOnly: bankSummary.balance,
+    totalMobileAndBanks: mobileBankSummary.balance + bankSummary.balance,
+    totalIncome: cashIncome + mobileIncome + bankIncome,
+    totalExpense: cashExpense + mobileExpense + bankExpense,
+    grandTotalBalance: cashSummary.balance + mobileBankSummary.balance + bankSummary.balance,
+  };
+}
+
+export function buildTransactionFromDeposit(dep: MemberTakaJoma): HisabTransaction {
+  const cleanDate = /^\d{4}-\d{2}-\d{2}$/.test((dep.date || '').trim())
+    ? dep.date.trim()
+    : todayIso();
+  const bankLabel = (dep.bankName || 'Cash').trim() || 'Cash';
+  const resolved = classifyPaymentMethodLabel(bankLabel);
+  const noteParts = [
+    dep.code ? `Code ${dep.code.trim()}` : '',
+    dep.name ? dep.name.trim() : '',
+    bankLabel,
+    dep.note ? dep.note.trim() : '',
+  ].filter(Boolean);
+
+  return {
+    id: `taka_joma_${dep.id}`,
+    userId: 'local_rafiqul',
+    type: 'income',
+    amount: Math.max(0, Number(dep.amount) || 0),
+    category: 'Member Taka Joma',
+    note: noteParts.join(' • ').slice(0, 200),
+    date: cleanDate,
+    account: resolved.accountType,
+    createdAtMs: dep.reviewedAtMs || dep.createdAtMs || Date.now(),
+  };
 }

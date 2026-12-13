@@ -1,14 +1,16 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
   Cloud,
-  Lock,
 } from 'lucide-react';
 import { User } from 'firebase/auth';
 import { AccountsTab } from './components/AccountsTab';
+import { AppLoginScreen } from './components/AppLoginScreen';
+import { AuthorizedDomainAlert } from './components/AuthorizedDomainAlert';
 import { DesktopSidebar } from './components/DesktopSidebar';
 import { LedgerTab } from './components/LedgerTab';
+import { MemberPortalApp } from './components/MemberPortalApp';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { OverviewTab } from './components/OverviewTab';
 import { OfflineIndicator } from './components/PWAInstallButton';
@@ -16,7 +18,6 @@ import { ReportsPopupModal } from './components/ReportsPopupModal';
 import { ReportsTab } from './components/ReportsTab';
 import { SettingsPopupModal } from './components/SettingsPopupModal';
 import { SettingsTab } from './components/SettingsTab';
-import { TopBar } from './components/TopBar';
 import {
   createSampleDepotState,
   DEFAULT_APP_STATE,
@@ -25,26 +26,39 @@ import {
 } from './data/bankDirectory';
 import {
   attachDepotCloudListeners,
+  consumeGoogleRedirectResult,
   deleteCloudMember,
   deleteCloudMonthlySales,
   deleteCloudTakaJoma,
   deleteCloudTransaction,
   extractCloudErrorMessage,
+  pushAllLocalStateToCloud,
+  setupCapacitorGoogleAuthListener,
   signInWithGoogleCloud,
+  signInWithGoogleForApkBridge,
   signOutGoogleCloud,
   subscribeAuthUser,
   updateCloudTakaJomaStatus,
+  writeCloudAdminAuth,
   writeCloudMember,
+  writeCloudMemberAppLink,
   writeCloudMonthlySales,
+  writeCloudOnlinePaymentConfig,
   writeCloudTakaJoma,
   writeCloudTransaction,
 } from './services/cloudSync';
+import {
+  hashPasswordPbkdf2,
+  verifyAdminCredentials,
+  verifyMemberCredentials,
+} from './utils/passwordHasher';
 import {
   DepotAppState,
   HisabTransaction,
   Member,
   MemberTakaJoma,
   MonthlySalesRecord,
+  OnlinePaymentAccount,
   OnlinePaymentConfig,
   PortalTab,
   ReportCategory,
@@ -55,15 +69,76 @@ import {
 } from './types/depot';
 import {
   buildAccountsBreakdown,
+  buildTransactionFromDeposit,
   calculateDepotNetSummary,
   currentYearMonth,
   formatDisplayMonth,
+  getLiveWebsiteBaseUrl,
   shiftYearMonth,
   todayIso,
 } from './utils/depotCalculators';
 
+interface AndroidHydrationPayload {
+  preferMobileLayout?: boolean;
+  transactions?: HisabTransaction[];
+  members?: Member[];
+  memberTakaJoma?: MemberTakaJoma[];
+  monthlySales?: MonthlySalesRecord[];
+  adminAuth?: {
+    loginId?: string;
+    passwordHash?: string;
+    defaultPassword?: boolean;
+  };
+  session?: {
+    role?: string;
+    memberId?: string;
+    memberCode?: string;
+    name?: string;
+  };
+}
+
+declare global {
+  interface Window {
+    __hisabHydrateFromAndroid?: (payload: AndroidHydrationPayload) => void;
+    __hisabSetLayoutMode?: (mode: 'website' | 'mobile') => void;
+  }
+}
+
 const STORAGE_STATE_KEY = 'rangpur_depot_web_state_v1';
+const STORAGE_SESSION_KEY = 'rangpur_depot_session_v1';
 const VOICE_PREFS_KEY = 'rangpur_depot_voice_prefs_v1';
+
+interface SavedAppSession {
+  role: 'admin' | 'member';
+  memberId?: string;
+}
+
+function loadSavedSession(): SavedAppSession | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SavedAppSession>;
+    if (parsed.role === 'admin') return { role: 'admin' };
+    if (parsed.role === 'member' && parsed.memberId) {
+      return { role: 'member', memberId: String(parsed.memberId) };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function saveAppSession(session: SavedAppSession | null) {
+  try {
+    if (!session) {
+      localStorage.removeItem(STORAGE_SESSION_KEY);
+    } else {
+      localStorage.setItem(STORAGE_SESSION_KEY, JSON.stringify(session));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 const DEFAULT_VOICE_PREFS: VoiceCallCenterPrefs = {
   autoScheduleEnabled: true,
@@ -103,6 +178,17 @@ function loadVoicePrefs(): VoiceCallCenterPrefs {
   }
 }
 
+function applyViewportLayoutMode(mode: 'website' | 'mobile') {
+  if (typeof document === 'undefined') return;
+  const meta = document.querySelector('meta[name="viewport"]');
+  if (!meta) return;
+  if (mode === 'website') {
+    meta.setAttribute('content', 'width=1180, initial-scale=0.35, viewport-fit=cover');
+  } else {
+    meta.setAttribute('content', 'width=device-width, initial-scale=1.0, viewport-fit=cover');
+  }
+}
+
 export default function App() {
   const [appState, setAppState] = useState<DepotAppState>(loadSavedState);
   const [voicePrefs, setVoicePrefs] = useState<VoiceCallCenterPrefs>(loadVoicePrefs);
@@ -118,11 +204,27 @@ export default function App() {
   const [cloudError, setCloudError] = useState<string>('');
   const [cloudBusy, setCloudBusy] = useState<boolean>(false);
   const [cloudRefreshNonce, setCloudRefreshNonce] = useState<number>(0);
+  const [apkBridgeReturnUrl, setApkBridgeReturnUrl] = useState<string>('');
+  const isApkAuthBridge = useMemo(() => {
+    if (typeof window === 'undefined') return false;
+    return new URLSearchParams(window.location.search).get('apk_auth') === '1';
+  }, []);
 
-  // Optional session lock (only active if user explicitly clicks Lock Session Now)
-  const [isSessionLocked, setIsSessionLocked] = useState<boolean>(false);
-  const [unlockPin, setUnlockPin] = useState<string>('');
-  const [unlockError, setUnlockError] = useState<string>('');
+  // Mobile-identical persistent login session (admin | member | login)
+  const initialSession = useMemo(() => loadSavedSession(), []);
+  const [appViewMode, setAppViewMode] = useState<'admin' | 'member' | 'login'>(() =>
+    initialSession ? initialSession.role : 'login'
+  );
+  const [activeMemberId, setActiveMemberId] = useState<string | null>(() =>
+    initialSession?.role === 'member' ? initialSession.memberId || null : null
+  );
+  const [canDismissSwitchLogin, setCanDismissSwitchLogin] = useState<boolean>(false);
+
+  const cloudUserRef = useRef<User | null>(null);
+  cloudUserRef.current = cloudUser;
+  const appStateRef = useRef<DepotAppState>(appState);
+  appStateRef.current = appState;
+  const autoLinkedUidRef = useRef<string | null>(null);
 
   const persistState = useCallback((updater: (prev: DepotAppState) => DepotAppState) => {
     setAppState((prev) => {
@@ -152,39 +254,258 @@ export default function App() {
     if (code) setMemberQueryCode(code);
   }, []);
 
+  // Register Android WebView hydration & layout bridges
+  useEffect(() => {
+    window.__hisabSetLayoutMode = (mode) => {
+      applyViewportLayoutMode(mode === 'website' ? 'website' : 'mobile');
+    };
+
+    window.__hisabHydrateFromAndroid = (payload) => {
+      if (!payload || typeof payload !== 'object') return;
+      if (typeof payload.preferMobileLayout === 'boolean') {
+        applyViewportLayoutMode(payload.preferMobileLayout ? 'mobile' : 'website');
+      }
+      const queryCode = String(payload.session?.memberCode || '').trim();
+      if (queryCode) {
+        setMemberQueryCode(queryCode);
+      }
+
+      if (payload.session?.role) {
+        const sessionRole = payload.session.role.trim().toUpperCase();
+        if (sessionRole === 'ADMIN') {
+          saveAppSession({ role: 'admin' });
+          setActiveMemberId(null);
+          setCanDismissSwitchLogin(false);
+          setAppViewMode('admin');
+        } else if (sessionRole === 'MEMBER') {
+          const memberList = Array.isArray(payload.members) ? payload.members : [];
+          const targetId =
+            payload.session.memberId ||
+            memberList.find(
+              (m) =>
+                queryCode &&
+                (m.code || '').trim().toLowerCase() === queryCode.toLowerCase()
+            )?.id ||
+            '';
+          if (targetId) {
+            saveAppSession({ role: 'member', memberId: targetId });
+            setActiveMemberId(targetId);
+            setCanDismissSwitchLogin(false);
+            setAppViewMode('member');
+          }
+        }
+      }
+
+      // Skip overwriting live Firestore data when cloud sync is actively signed in
+      const isLocalAssetHost =
+        typeof window !== 'undefined' && window.location.hostname === 'appassets.local';
+      if (cloudUserRef.current && !isLocalAssetHost) return;
+
+      persistState((prev) => {
+        const nextMembers = Array.isArray(payload.members)
+          ? payload.members.map((m) => ({
+              ...m,
+              zone: m.zone || m.depot || '',
+              active: m.active ?? m.isActive ?? true,
+              isActive: m.isActive ?? m.active ?? true,
+            }))
+          : prev.members;
+
+        return {
+          ...prev,
+          transactions: Array.isArray(payload.transactions)
+            ? payload.transactions
+            : prev.transactions,
+          members: nextMembers,
+          memberTakaJoma: Array.isArray(payload.memberTakaJoma)
+            ? payload.memberTakaJoma
+            : prev.memberTakaJoma,
+          monthlySales: Array.isArray(payload.monthlySales)
+            ? payload.monthlySales
+            : prev.monthlySales,
+          adminAuth: payload.adminAuth
+            ? {
+                loginId: String(payload.adminAuth.loginId || prev.adminAuth.loginId || 'rangpur'),
+                passwordHash: String(
+                  payload.adminAuth.passwordHash ?? prev.adminAuth.passwordHash ?? ''
+                ),
+                defaultPassword:
+                  typeof payload.adminAuth.defaultPassword === 'boolean'
+                    ? payload.adminAuth.defaultPassword
+                    : prev.adminAuth.defaultPassword,
+              }
+            : prev.adminAuth,
+        };
+      });
+    };
+
+    return () => {
+      delete window.__hisabHydrateFromAndroid;
+      delete window.__hisabSetLayoutMode;
+    };
+  }, [persistState]);
+
   // Firebase Auth & Firestore Live Sync
   useEffect(() => {
+    let active = true;
     const unsubAuth = subscribeAuthUser((user) => {
+      if (!active) return;
       setCloudUser(user);
+      if (user) setCloudError('');
     });
-    return () => unsubAuth();
-  }, []);
+
+    const unsubCapacitorAuth = setupCapacitorGoogleAuthListener(
+      (user) => {
+        if (!active) return;
+        setCloudUser(user);
+        setCloudError('');
+        setCloudBusy(false);
+      },
+      (err) => {
+        if (!active) return;
+        setCloudBusy(false);
+        setCloudError(extractCloudErrorMessage(err, 'Google Sign-In failed in mobile app.'));
+      }
+    );
+
+    void consumeGoogleRedirectResult().then(({ user, apkDeepLinkUrl, error }) => {
+      if (!active) return;
+      if (apkDeepLinkUrl && isApkAuthBridge) {
+        setApkBridgeReturnUrl(apkDeepLinkUrl);
+        window.location.href = apkDeepLinkUrl;
+        return;
+      }
+      if (user) {
+        setCloudUser(user);
+        setCloudError('');
+      } else if (error) {
+        const firebaseErr = error as { code?: string; message?: string };
+        if (firebaseErr?.code === 'auth/unauthorized-domain') {
+          setCloudError(
+            `Add "${window.location.hostname}" under Firebase Console -> Authentication -> Authorized domains to enable live Google Cloud Sync on this host, or use JSON Backup Import below.`
+          );
+        } else {
+          setCloudError(
+            firebaseErr?.message || 'Google Sign-In redirect failed. Please try again.'
+          );
+        }
+      }
+    });
+
+    return () => {
+      active = false;
+      unsubAuth();
+      unsubCapacitorAuth();
+    };
+  }, [isApkAuthBridge]);
 
   useEffect(() => {
     if (!cloudUser) return;
     const detach = attachDepotCloudListeners(cloudUser.uid, {
-      onTransactions: (transactions) => persistState((prev) => ({ ...prev, transactions })),
-      onMembers: (members) => persistState((prev) => ({ ...prev, members })),
-      onTakaJoma: (memberTakaJoma) => persistState((prev) => ({ ...prev, memberTakaJoma })),
-      onMonthlySales: (monthlySales) => persistState((prev) => ({ ...prev, monthlySales })),
+      onTransactions: (transactions) => {
+        setCloudError('');
+        persistState((prev) => ({ ...prev, transactions }));
+      },
+      onMembers: (members) => {
+        setCloudError('');
+        persistState((prev) => {
+          const existingById = new Map(prev.members.map((m) => [m.id, m]));
+          const existingByCode = new Map(
+            prev.members
+              .filter((m) => m.code && m.code.trim())
+              .map((m) => [m.code.trim().toLowerCase(), m])
+          );
+          const mergedMembers = members.map((incoming) => {
+            const localMatch =
+              existingById.get(incoming.id) ||
+              (incoming.code ? existingByCode.get(incoming.code.trim().toLowerCase()) : undefined);
+            if (!localMatch) return incoming;
+            return {
+              ...localMatch,
+              ...incoming,
+              market: incoming.market || localMatch.market || '',
+              role: incoming.role || localMatch.role || '',
+              joiningDate: incoming.joiningDate || localMatch.joiningDate || '',
+              zone: incoming.zone || incoming.depot || localMatch.zone || localMatch.depot || '',
+              active:
+                incoming.active ?? incoming.isActive ?? localMatch.active ?? localMatch.isActive ?? true,
+            };
+          });
+          return { ...prev, members: mergedMembers };
+        });
+      },
+      onTakaJoma: (memberTakaJoma) => {
+        setCloudError('');
+        persistState((prev) => ({ ...prev, memberTakaJoma }));
+      },
+      onMonthlySales: (monthlySales) => {
+        setCloudError('');
+        persistState((prev) => ({ ...prev, monthlySales }));
+      },
       onAppConfig: (docs) => {
         const authDoc = docs.find((d) => d.id === 'admin_auth');
         const linkDoc = docs.find((d) => d.id === 'member_app_link');
-        persistState((prev) => ({
-          ...prev,
-          adminAuth:
-            authDoc && typeof authDoc.loginId === 'string' && typeof authDoc.passwordHash === 'string'
-              ? {
-                  loginId: authDoc.loginId,
-                  passwordHash: authDoc.passwordHash,
-                  defaultPassword: Boolean(authDoc.defaultPassword),
+        const payDoc = docs.find((d) => d.id === 'online_payment');
+
+        // Auto-register public live website URL into appConfig/member_app_link when empty
+        // or still pointing to a temporary dev host (never overwrite with ais-dev-)
+        const liveUrl = getLiveWebsiteBaseUrl();
+        const hostname = typeof window !== 'undefined' ? window.location.hostname : '';
+        const isPublicWebHost =
+          typeof window !== 'undefined' &&
+          window.location.protocol === 'https:' &&
+          hostname !== 'appassets.local' &&
+          !hostname.startsWith('ais-dev-');
+        const remoteLinkUrl =
+          linkDoc && typeof linkDoc.downloadUrl === 'string' ? linkDoc.downloadUrl.trim() : '';
+        if (
+          isPublicWebHost &&
+          autoLinkedUidRef.current !== cloudUser.uid &&
+          (!remoteLinkUrl || remoteLinkUrl.includes('ais-dev-'))
+        ) {
+          autoLinkedUidRef.current = cloudUser.uid;
+          void writeCloudMemberAppLink(cloudUser.uid, liveUrl).catch(() => {
+            // Non-blocking background auto-link
+          });
+        }
+
+        persistState((prev) => {
+          let nextOnlinePayment = prev.onlinePaymentConfig;
+          if (payDoc) {
+            let parsedAccounts: OnlinePaymentAccount[] = prev.onlinePaymentConfig.accounts;
+            if (typeof payDoc.accountsJson === 'string' && payDoc.accountsJson.trim()) {
+              try {
+                const rawList = JSON.parse(payDoc.accountsJson);
+                if (Array.isArray(rawList)) {
+                  parsedAccounts = rawList;
                 }
-              : prev.adminAuth,
-          memberAppDownloadUrl:
-            linkDoc && typeof linkDoc.downloadUrl === 'string' && linkDoc.downloadUrl.trim()
-              ? linkDoc.downloadUrl.trim()
-              : prev.memberAppDownloadUrl,
-        }));
+              } catch {
+                // Keep existing accounts if JSON is malformed
+              }
+            }
+            nextOnlinePayment = {
+              isOnlinePaymentEnabled:
+                typeof payDoc.onlinePaymentEnabled === 'boolean'
+                  ? payDoc.onlinePaymentEnabled
+                  : prev.onlinePaymentConfig.isOnlinePaymentEnabled,
+              accounts: parsedAccounts,
+            };
+          }
+
+          return {
+            ...prev,
+            adminAuth:
+              authDoc && typeof authDoc.loginId === 'string' && typeof authDoc.passwordHash === 'string'
+                ? {
+                    loginId: authDoc.loginId,
+                    passwordHash: authDoc.passwordHash,
+                    defaultPassword: Boolean(authDoc.defaultPassword),
+                  }
+                : prev.adminAuth,
+            memberAppDownloadUrl: remoteLinkUrl || prev.memberAppDownloadUrl || liveUrl,
+            onlinePaymentConfig: nextOnlinePayment,
+          };
+        });
       },
       onError: (msg) => setCloudError(msg),
     });
@@ -370,7 +691,7 @@ export default function App() {
     const newTx: HisabTransaction = {
       ...txInput,
       id: `web_tx_${Date.now()}`,
-      userId: 'local_rafiqul',
+      userId: txInput.userId || 'local_rafiqul',
       createdAtMs: Date.now(),
     };
     persistState((prev) => ({ ...prev, transactions: [newTx, ...prev.transactions] }));
@@ -402,13 +723,23 @@ export default function App() {
       ...depInput,
       id: `web_dep_${Date.now()}`,
     };
+    const isApproved = (newDep.approvalStatus || '').toUpperCase() === 'APPROVED';
+    const linkedTx = isApproved ? buildTransactionFromDeposit(newDep) : null;
+    const validLinkedTx = linkedTx && linkedTx.amount > 0 ? linkedTx : null;
+
     persistState((prev) => ({
       ...prev,
       memberTakaJoma: [...prev.memberTakaJoma, newDep],
+      transactions: validLinkedTx
+        ? [validLinkedTx, ...prev.transactions.filter((t) => t.id !== validLinkedTx.id)]
+        : prev.transactions,
     }));
     if (cloudUser) {
       try {
         await writeCloudTakaJoma(cloudUser.uid, newDep);
+        if (validLinkedTx) {
+          await writeCloudTransaction(cloudUser.uid, validLinkedTx);
+        }
       } catch (err) {
         setCloudError(extractCloudErrorMessage(err, 'Saved locally; cloud deposit failed.'));
       }
@@ -416,15 +747,47 @@ export default function App() {
   };
 
   const handleUpdateDepositStatus = async (id: string, nextStatus: TakaJomaStatus) => {
-    persistState((prev) => ({
-      ...prev,
-      memberTakaJoma: prev.memberTakaJoma.map((d) =>
+    const currentDep = appStateRef.current.memberTakaJoma.find((d) => d.id === id);
+    const linkedTxId = `taka_joma_${id}`;
+    const hadLinkedTx = appStateRef.current.transactions.some((t) => t.id === linkedTxId);
+    const linkedTx =
+      nextStatus === 'APPROVED' && currentDep
+        ? buildTransactionFromDeposit({
+            ...currentDep,
+            approvalStatus: 'APPROVED',
+            reviewedAtMs: Date.now(),
+          })
+        : null;
+    const validLinkedTx = linkedTx && linkedTx.amount > 0 ? linkedTx : null;
+
+    persistState((prev) => {
+      const nextDeposits = prev.memberTakaJoma.map((d) =>
         d.id === id ? { ...d, approvalStatus: nextStatus, reviewedAtMs: Date.now() } : d
-      ),
-    }));
+      );
+      let nextTransactions = prev.transactions;
+      if (nextStatus === 'APPROVED' && validLinkedTx) {
+        nextTransactions = [
+          validLinkedTx,
+          ...prev.transactions.filter((t) => t.id !== linkedTxId),
+        ];
+      } else if (nextStatus === 'REJECTED') {
+        nextTransactions = prev.transactions.filter((t) => t.id !== linkedTxId);
+      }
+      return {
+        ...prev,
+        memberTakaJoma: nextDeposits,
+        transactions: nextTransactions,
+      };
+    });
+
     if (cloudUser) {
       try {
         await updateCloudTakaJomaStatus(cloudUser.uid, id, nextStatus);
+        if (nextStatus === 'APPROVED' && validLinkedTx) {
+          await writeCloudTransaction(cloudUser.uid, validLinkedTx);
+        } else if (nextStatus === 'REJECTED' && hadLinkedTx) {
+          await deleteCloudTransaction(cloudUser.uid, linkedTxId);
+        }
       } catch (err) {
         setCloudError(extractCloudErrorMessage(err, 'Could not update deposit status in cloud.'));
       }
@@ -432,13 +795,19 @@ export default function App() {
   };
 
   const handleDeleteDeposit = async (id: string) => {
+    const linkedTxId = `taka_joma_${id}`;
+    const hadLinkedTx = appStateRef.current.transactions.some((t) => t.id === linkedTxId);
     persistState((prev) => ({
       ...prev,
       memberTakaJoma: prev.memberTakaJoma.filter((d) => d.id !== id),
+      transactions: prev.transactions.filter((t) => t.id !== linkedTxId),
     }));
     if (cloudUser) {
       try {
         await deleteCloudTakaJoma(cloudUser.uid, id);
+        if (hadLinkedTx) {
+          await deleteCloudTransaction(cloudUser.uid, linkedTxId);
+        }
       } catch (err) {
         setCloudError(extractCloudErrorMessage(err, 'Cloud deposit delete failed.'));
       }
@@ -511,16 +880,41 @@ export default function App() {
     setCloudError('');
     setCloudBusy(true);
     try {
-      await signInWithGoogleCloud();
+      const user = await signInWithGoogleCloud(appState.memberAppDownloadUrl);
+      if (user) {
+        setCloudUser(user);
+      }
     } catch (err: unknown) {
       const firebaseErr = err as { code?: string; message?: string };
       if (firebaseErr?.code === 'auth/unauthorized-domain') {
         setCloudError(
           `Add "${window.location.hostname}" under Firebase Console -> Authentication -> Authorized domains to enable live Google Cloud Sync on this host, or use JSON Backup Import below.`
         );
+      } else if (firebaseErr?.code === 'auth/network-request-failed') {
+        setCloudError(
+          'Network connection failed while contacting Google Sign-In. Check your internet and try again.'
+        );
       } else {
-        setCloudError(firebaseErr?.message || 'Google Sign-In failed. You can still use local mode & JSON Backup.');
+        setCloudError(
+          firebaseErr?.message || 'Google Sign-In failed. You can still use local mode & JSON Backup.'
+        );
       }
+    } finally {
+      setCloudBusy(false);
+    }
+  };
+
+  const handlePushLocalToCloud = async (): Promise<number> => {
+    if (!cloudUser) return 0;
+    setCloudError('');
+    setCloudBusy(true);
+    try {
+      const count = await pushAllLocalStateToCloud(cloudUser.uid, appState);
+      setCloudRefreshNonce((n) => n + 1);
+      return count;
+    } catch (err) {
+      setCloudError(extractCloudErrorMessage(err, 'Failed to push local data to Google Cloud.'));
+      return 0;
     } finally {
       setCloudBusy(false);
     }
@@ -529,6 +923,7 @@ export default function App() {
   const handleGoogleSignOut = async () => {
     await signOutGoogleCloud();
     setCloudUser(null);
+    setCloudError('');
   };
 
   const handleImportBackupJson = async (file: File) => {
@@ -538,21 +933,58 @@ export default function App() {
       const parsed = JSON.parse(text);
       if (Array.isArray(parsed)) {
         persistState((prev) => ({ ...prev, transactions: parsed }));
+        if (cloudUser) {
+          for (const tx of parsed) {
+            await writeCloudTransaction(cloudUser.uid, tx).catch(() => {});
+          }
+        }
       } else if (parsed && typeof parsed === 'object') {
+        const nextTransactions: HisabTransaction[] | undefined = Array.isArray(parsed.transactions)
+          ? parsed.transactions
+          : undefined;
+        const nextMembers: Member[] | undefined = Array.isArray(parsed.members)
+          ? parsed.members
+          : undefined;
+        const nextDeposits: MemberTakaJoma[] | undefined = Array.isArray(parsed.memberTakaJoma)
+          ? parsed.memberTakaJoma
+          : undefined;
+        const nextSales: MonthlySalesRecord[] | undefined = Array.isArray(parsed.monthlySales)
+          ? parsed.monthlySales
+          : undefined;
+        const nextPayConfig: OnlinePaymentConfig | undefined = parsed.onlinePaymentConfig;
+
         persistState((prev) => ({
           ...prev,
-          transactions: Array.isArray(parsed.transactions) ? parsed.transactions : prev.transactions,
-          members: Array.isArray(parsed.members) ? parsed.members : prev.members,
-          memberTakaJoma: Array.isArray(parsed.memberTakaJoma)
-            ? parsed.memberTakaJoma
-            : prev.memberTakaJoma,
-          monthlySales: Array.isArray(parsed.monthlySales) ? parsed.monthlySales : prev.monthlySales,
-          onlinePaymentConfig: parsed.onlinePaymentConfig || prev.onlinePaymentConfig,
+          transactions: nextTransactions || prev.transactions,
+          members: nextMembers || prev.members,
+          memberTakaJoma: nextDeposits || prev.memberTakaJoma,
+          monthlySales: nextSales || prev.monthlySales,
+          onlinePaymentConfig: nextPayConfig || prev.onlinePaymentConfig,
           memberAppDownloadUrl: parsed.memberAppDownloadUrl || prev.memberAppDownloadUrl,
         }));
+
+        if (cloudUser) {
+          if (nextMembers) {
+            for (const m of nextMembers) await writeCloudMember(cloudUser.uid, m).catch(() => {});
+          }
+          if (nextTransactions) {
+            for (const tx of nextTransactions) await writeCloudTransaction(cloudUser.uid, tx).catch(() => {});
+          }
+          if (nextDeposits) {
+            for (const d of nextDeposits) await writeCloudTakaJoma(cloudUser.uid, d).catch(() => {});
+          }
+          if (nextSales) {
+            for (const s of nextSales) await writeCloudMonthlySales(cloudUser.uid, s).catch(() => {});
+          }
+          if (nextPayConfig) {
+            await writeCloudOnlinePaymentConfig(cloudUser.uid, nextPayConfig).catch(() => {});
+          }
+        }
       }
     } catch {
-      setCloudError('Could not parse backup JSON. Please choose a valid rafiqul-hisab-full-backup.json file.');
+      setCloudError(
+        'Could not parse backup JSON. Please choose a valid rafiqul-hisab-full-backup.json file.'
+      );
     }
   };
 
@@ -584,65 +1016,241 @@ export default function App() {
     persistState(() => structuredClone(DEFAULT_APP_STATE));
   };
 
-  const handleUpdateOnlinePayment = (onlinePaymentConfig: OnlinePaymentConfig) => {
+  const handleUpdateOnlinePayment = async (onlinePaymentConfig: OnlinePaymentConfig) => {
     persistState((prev) => ({ ...prev, onlinePaymentConfig }));
+    if (cloudUser) {
+      try {
+        await writeCloudOnlinePaymentConfig(cloudUser.uid, onlinePaymentConfig);
+      } catch (err) {
+        setCloudError(
+          extractCloudErrorMessage(err, 'Saved locally; online payment cloud sync failed.')
+        );
+      }
+    }
   };
 
-  const handleSetAdminPin = (pin: string) => {
+  const handleUpdateMemberAppUrl = async (rawUrl: string) => {
+    const cleanUrl = rawUrl.trim() || getLiveWebsiteBaseUrl();
+    persistState((prev) => ({ ...prev, memberAppDownloadUrl: cleanUrl }));
+    if (cloudUser) {
+      try {
+        await writeCloudMemberAppLink(cloudUser.uid, cleanUrl);
+      } catch (err) {
+        setCloudError(
+          extractCloudErrorMessage(err, 'Saved locally; website link cloud sync failed.')
+        );
+      }
+    }
+  };
+
+  const handleSetAdminPin = async (pin: string) => {
+    const nextLoginId = appState.adminAuth.loginId || 'rangpur';
+    if (!pin) {
+      const defaultHash = await hashPasswordPbkdf2('rangpur', 4);
+      persistState((prev) => ({
+        ...prev,
+        adminAuth: {
+          ...prev.adminAuth,
+          loginId: nextLoginId,
+          passwordHash: defaultHash,
+          defaultPassword: true,
+        },
+      }));
+      if (cloudUser) {
+        try {
+          await writeCloudAdminAuth(cloudUser.uid, nextLoginId, defaultHash, true);
+        } catch (err) {
+          setCloudError(
+            extractCloudErrorMessage(err, 'Reset locally; cloud auth reset sync failed.')
+          );
+        }
+      }
+      return;
+    }
+
+    const nextHash = await hashPasswordPbkdf2(pin, 4);
     persistState((prev) => ({
       ...prev,
       adminAuth: {
         ...prev.adminAuth,
-        passwordHash: pin,
+        loginId: nextLoginId,
+        passwordHash: nextHash,
         defaultPassword: false,
       },
     }));
-  };
-
-  const handleUnlockSession = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (unlockPin.trim() === appState.adminAuth.passwordHash) {
-      setIsSessionLocked(false);
-      setUnlockPin('');
-      setUnlockError('');
-    } else {
-      setUnlockError('Incorrect passcode.');
+    if (cloudUser) {
+      try {
+        await writeCloudAdminAuth(cloudUser.uid, nextLoginId, nextHash, false);
+      } catch (err) {
+        setCloudError(
+          extractCloudErrorMessage(err, 'Passcode saved locally; cloud auth sync failed.')
+        );
+      }
     }
   };
 
-  if (isSessionLocked && appState.adminAuth.passwordHash) {
+  const handleAppLogout = () => {
+    saveAppSession(null);
+    setCanDismissSwitchLogin(false);
+    setActiveMemberId(null);
+    setAppViewMode('login');
+  };
+
+  const handleOpenSwitchLogin = () => {
+    setCanDismissSwitchLogin(true);
+    setAppViewMode('login');
+  };
+
+  const handleAppLoginAttempt = async (
+    loginId: string,
+    password: string
+  ): Promise<string | null> => {
+    const isAdmin = await verifyAdminCredentials(loginId, password, appState.adminAuth);
+    if (isAdmin) {
+      saveAppSession({ role: 'admin' });
+      setCanDismissSwitchLogin(false);
+      setActiveMemberId(null);
+      setAppViewMode('admin');
+      return null;
+    }
+
+    const memberRes = await verifyMemberCredentials(loginId, password, appState.members);
+    if (memberRes.status === 'success') {
+      saveAppSession({ role: 'member', memberId: memberRes.member.id });
+      setCanDismissSwitchLogin(false);
+      setActiveMemberId(memberRes.member.id);
+      setAppViewMode('member');
+      return null;
+    }
+    if (memberRes.status === 'inactive') {
+      return 'Your member account is inactive. Please contact the admin.';
+    }
+    return 'Invalid Login ID or password.';
+  };
+
+  const activeMember = useMemo(
+    () =>
+      activeMemberId
+        ? appState.members.find((m) => m.id === activeMemberId) || null
+        : null,
+    [activeMemberId, appState.members]
+  );
+
+  const matchedQueryMember = useMemo(() => {
+    const clean = memberQueryCode.trim().toLowerCase();
+    if (!clean) return null;
+    return (
+      appState.members.find((m) => (m.code || '').trim().toLowerCase() === clean) || null
+    );
+  }, [memberQueryCode, appState.members]);
+
+  if (isApkAuthBridge) {
     return (
       <div className="min-h-dvh bg-[#070E1A] text-[#F8FBFF] flex items-center justify-center p-4">
-        <div className="w-full max-w-sm rounded-2xl border border-[#1E3352] bg-[#0E1B2E] p-6 shadow-xl">
-          <div className="flex items-center gap-3 mb-4">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-[#243B5E] bg-[#091322]">
-              <Lock className="h-5 w-5 text-[#00D4FF]" />
-            </div>
-            <div>
-              <h1 className="text-base font-bold text-[#F8FBFF]">RANGPUR DEPOT</h1>
-              <p className="text-xs text-[#9CB3D1]">Session locked · Enter passcode</p>
-            </div>
+        <div className="w-full max-w-md rounded-2xl border border-[#1E3352] bg-[#0E1B2E] p-6 space-y-5 shadow-2xl">
+          <div className="space-y-1 text-center">
+            <h1 className="text-lg font-bold text-[#F8FBFF]">Rafiqul Islam</h1>
+            <p className="text-xs font-semibold uppercase tracking-wider text-[#00D4FF]">
+              RANGPUR DEPOT · Mobile APK Google Sync
+            </p>
+            <p className="pt-2 text-xs text-[#9CB3D1]">
+              Sign in with Google below and you will be returned straight to the mobile app with live Cloud Sync connected.
+            </p>
           </div>
-          <form onSubmit={handleUnlockSession} className="space-y-3">
-            <input
-              type="password"
-              required
-              autoFocus
-              value={unlockPin}
-              onChange={(e) => setUnlockPin(e.target.value)}
-              placeholder="Enter passcode"
-              className="w-full rounded-lg border border-[#243B5E] bg-[#091322] px-3 py-2.5 text-sm text-[#F8FBFF] min-h-[44px]"
-            />
-            {unlockError && <p className="text-xs text-[#FB7185]">{unlockError}</p>}
-            <button
-              type="submit"
-              className="w-full rounded-lg bg-[#00D4FF] py-2.5 text-xs font-semibold text-[#061325] min-h-[44px] cursor-pointer"
+
+          <button
+            type="button"
+            disabled={cloudBusy}
+            onClick={async () => {
+              setCloudError('');
+              setCloudBusy(true);
+              try {
+                const deepLink = await signInWithGoogleForApkBridge();
+                if (deepLink) {
+                  setApkBridgeReturnUrl(deepLink);
+                  window.location.href = deepLink;
+                }
+              } catch (err: unknown) {
+                const firebaseErr = err as { code?: string; message?: string };
+                if (firebaseErr?.code === 'auth/unauthorized-domain') {
+                  setCloudError(
+                    `Add "${window.location.hostname}" under Firebase Console -> Authentication -> Authorized domains to enable Google Sign-In.`
+                  );
+                } else {
+                  setCloudError(
+                    firebaseErr?.message || 'Google Sign-In failed. Please try again.'
+                  );
+                }
+              } finally {
+                setCloudBusy(false);
+              }
+            }}
+            className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#00D4FF] px-4 py-3 text-sm font-semibold text-[#061325] hover:bg-[#38E1FF] disabled:opacity-60 min-h-[46px] cursor-pointer"
+          >
+            <Cloud className="h-4 w-4" />
+            <span>{cloudBusy ? 'Connecting Google...' : 'Continue with Google'}</span>
+          </button>
+
+          {apkBridgeReturnUrl && (
+            <a
+              href={apkBridgeReturnUrl}
+              className="w-full inline-flex items-center justify-center rounded-xl border border-[#34F59B]/40 bg-[#34F59B]/10 px-4 py-2.5 text-xs font-semibold text-[#34F59B]"
             >
-              Unlock Software
-            </button>
-          </form>
+              Return to Mobile App
+            </a>
+          )}
+
+          {cloudError && <AuthorizedDomainAlert error={cloudError} />}
         </div>
       </div>
+    );
+  }
+
+  if (appViewMode === 'login') {
+    return (
+      <AppLoginScreen
+        initialLoginId={memberQueryCode || ''}
+        cloudUser={cloudUser}
+        cloudError={cloudError}
+        cloudBusy={cloudBusy}
+        canDismiss={canDismissSwitchLogin}
+        onDismiss={() => setAppViewMode(activeMember ? 'member' : 'admin')}
+        onGoogleSignIn={handleGoogleSignIn}
+        onLoginAttempt={handleAppLoginAttempt}
+      />
+    );
+  }
+
+  if (appViewMode === 'member') {
+    if (!activeMember) {
+      return (
+        <AppLoginScreen
+          initialLoginId={memberQueryCode || ''}
+          cloudUser={cloudUser}
+          cloudError={cloudError}
+          cloudBusy={cloudBusy}
+          canDismiss={false}
+          onGoogleSignIn={handleGoogleSignIn}
+          onLoginAttempt={handleAppLoginAttempt}
+        />
+      );
+    }
+
+    return (
+      <MemberPortalApp
+        member={activeMember}
+        appState={appState}
+        cloudUser={cloudUser}
+        onSubmitDeposit={handleSubmitDeposit}
+        onAddPersonalTransaction={handleAddTransaction}
+        onUpdateMember={(updated) => handleSaveMember(updated, updated.id)}
+        onSwitchToAdminPortal={() => {
+          saveAppSession({ role: 'admin' });
+          setActiveMemberId(null);
+          setAppViewMode('admin');
+        }}
+        onLogout={handleAppLogout}
+      />
     );
   }
 
@@ -654,205 +1262,221 @@ export default function App() {
         pendingDepositCount={pendingDepositCount}
         cloudSynced={Boolean(cloudUser)}
         onOpenCloudSync={() => handleNavigate('settings', 'cloud_sync')}
+        onOpenMobileLogin={handleOpenSwitchLogin}
+        onExportBackup={handleExportBackupJson}
+        onLogout={handleAppLogout}
       />
 
       <div className="md:pl-60 print:pl-0 min-h-dvh flex flex-col">
-        <TopBar
-          activeTab={activeTab}
-          onSelectTab={(tab) => handleNavigate(tab)}
-          onExportBackup={handleExportBackupJson}
-        />
+        <main className="w-full flex-1 px-2 sm:px-3 pt-2.5 pb-20 md:pb-6">
+          {/* Member Portal Link Banner (when ?member=CODE is present) */}
+          {memberQueryCode && (
+            <div className="no-print mb-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 rounded-xl border border-[#00D4FF]/40 bg-[#0D213D] px-3 py-2 text-xs sm:text-sm">
+              <p className="text-[#E0ECFA]">
+                Member portal active for <strong className="text-[#00D4FF]">{memberQueryCode}</strong>.
+              </p>
+              <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (matchedQueryMember) {
+                      saveAppSession({ role: 'member', memberId: matchedQueryMember.id });
+                      setActiveMemberId(matchedQueryMember.id);
+                      setAppViewMode('member');
+                    } else {
+                      handleOpenSwitchLogin();
+                    }
+                  }}
+                  className="rounded-lg bg-[#00D4FF] px-3 py-1.5 text-xs font-semibold text-[#061325] hover:bg-[#38E1FF] cursor-pointer"
+                >
+                  {matchedQueryMember ? 'Open Member App' : 'Member Login'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMemberQueryCode('')}
+                  className="rounded-lg border border-[#243B5E] px-3 py-1.5 text-xs font-medium text-[#D4E2F4] hover:bg-[#13243C] cursor-pointer"
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          )}
 
-        <main className="w-full mx-auto max-w-7xl flex-1 px-4 sm:px-6 pt-5 pb-24 md:pb-12">
-        {/* Member Portal Link Banner (when ?member=CODE is present) */}
-        {memberQueryCode && (
-          <div className="no-print mb-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-xl border border-[#00D4FF]/40 bg-[#0D213D] px-4 py-3 text-xs sm:text-sm">
-            <p className="text-[#E0ECFA]">
-              Member portal active for <strong className="text-[#00D4FF]">{memberQueryCode}</strong>.
-            </p>
-            <button
-              type="button"
-              onClick={() => setMemberQueryCode('')}
-              className="rounded-lg border border-[#243B5E] px-3 py-1.5 text-xs font-medium text-[#D4E2F4] hover:bg-[#13243C] self-start sm:self-auto cursor-pointer"
-            >
-              Dismiss
-            </button>
-          </div>
-        )}
+          {/* Slim Workspace Controls Strip */}
+          <section
+            aria-label="Workspace controls"
+            className="no-print mb-2.5 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between rounded-xl border border-[#1E3352] bg-[#0E1B2E] px-3 py-1.5"
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              {/* Month Navigator */}
+              <div className="inline-flex items-center rounded-lg border border-[#243B5E] bg-[#091322]">
+                <button
+                  type="button"
+                  aria-label="Previous month"
+                  onClick={() => setSelectedMonth((m) => shiftYearMonth(m, -1))}
+                  className="flex h-8 w-8 items-center justify-center text-[#9CB3D1] hover:text-[#F8FBFF] cursor-pointer"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+                <input
+                  type="month"
+                  aria-label="Select month"
+                  value={selectedMonth}
+                  onChange={(e) => setSelectedMonth(e.target.value || currentYearMonth())}
+                  className="bg-transparent px-1 text-xs font-medium text-[#F8FBFF] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  aria-label="Next month"
+                  onClick={() => setSelectedMonth((m) => shiftYearMonth(m, 1))}
+                  className="flex h-8 w-8 items-center justify-center text-[#9CB3D1] hover:text-[#F8FBFF] cursor-pointer"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
 
-        {/* Workspace Controls Strip */}
-        <section
-          aria-label="Workspace controls"
-          className="no-print mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between rounded-xl border border-[#1E3352] bg-[#0E1B2E] px-4 py-3"
-        >
-          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
-            {/* Month Navigator */}
-            <div className="inline-flex items-center rounded-lg border border-[#243B5E] bg-[#091322]">
-              <button
-                type="button"
-                aria-label="Previous month"
-                onClick={() => setSelectedMonth((m) => shiftYearMonth(m, -1))}
-                className="flex h-9 w-9 items-center justify-center text-[#9CB3D1] hover:text-[#F8FBFF] cursor-pointer"
-              >
-                <ChevronLeft className="h-4 w-4" />
-              </button>
-              <input
-                type="month"
-                aria-label="Select month"
-                value={selectedMonth}
-                onChange={(e) => setSelectedMonth(e.target.value || currentYearMonth())}
-                className="bg-transparent px-1 text-xs font-medium text-[#F8FBFF] focus:outline-none"
-              />
-              <button
-                type="button"
-                aria-label="Next month"
-                onClick={() => setSelectedMonth((m) => shiftYearMonth(m, 1))}
-                className="flex h-9 w-9 items-center justify-center text-[#9CB3D1] hover:text-[#F8FBFF] cursor-pointer"
-              >
-                <ChevronRight className="h-4 w-4" />
-              </button>
+              {/* Period Scope Toggle */}
+              <div className="inline-flex items-center rounded-lg border border-[#243B5E] bg-[#091322] p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setReportScope('selected_month')}
+                  className={`rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                    reportScope === 'selected_month'
+                      ? 'bg-[#162B47] text-[#00D4FF]'
+                      : 'text-[#9CB3D1] hover:text-[#F8FBFF]'
+                  }`}
+                >
+                  {formatDisplayMonth(selectedMonth)}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setReportScope('all_time')}
+                  className={`rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                    reportScope === 'all_time'
+                      ? 'bg-[#162B47] text-[#00D4FF]'
+                      : 'text-[#9CB3D1] hover:text-[#F8FBFF]'
+                  }`}
+                >
+                  All Time
+                </button>
+              </div>
             </div>
 
-            {/* Period Scope Toggle */}
-            <div className="inline-flex items-center rounded-lg border border-[#243B5E] bg-[#091322] p-0.5">
+            <div className="flex items-center justify-end gap-3">
               <button
                 type="button"
-                onClick={() => setReportScope('selected_month')}
-                className={`rounded-md px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
-                  reportScope === 'selected_month'
-                    ? 'bg-[#162B47] text-[#00D4FF]'
-                    : 'text-[#9CB3D1] hover:text-[#F8FBFF]'
-                }`}
+                onClick={() => handleNavigate('settings', 'cloud_sync')}
+                className="inline-flex items-center gap-1.5 text-xs text-[#9CB3D1] hover:text-[#F8FBFF] cursor-pointer"
               >
-                {formatDisplayMonth(selectedMonth)}
-              </button>
-              <button
-                type="button"
-                onClick={() => setReportScope('all_time')}
-                className={`rounded-md px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
-                  reportScope === 'all_time'
-                    ? 'bg-[#162B47] text-[#00D4FF]'
-                    : 'text-[#9CB3D1] hover:text-[#F8FBFF]'
-                }`}
-              >
-                All Time
+                <Cloud className={`h-3.5 w-3.5 ${cloudUser ? 'text-[#34F59B]' : 'text-[#738BA8]'}`} />
+                <span>{cloudUser ? 'Cloud Synced' : 'Local Mode'}</span>
               </button>
             </div>
-          </div>
+          </section>
 
-          <div className="flex items-center justify-end gap-3">
-            <button
-              type="button"
-              onClick={() => handleNavigate('settings', 'cloud_sync')}
-              className="inline-flex items-center gap-1.5 text-xs text-[#9CB3D1] hover:text-[#F8FBFF] cursor-pointer"
-            >
-              <Cloud className={`h-3.5 w-3.5 ${cloudUser ? 'text-[#34F59B]' : 'text-[#738BA8]'}`} />
-              <span>{cloudUser ? 'Cloud Synced' : 'Local Mode'}</span>
-            </button>
-          </div>
-        </section>
+          {/* Active Tab View matching Mobile 5 Tabs: Home, Ledger, Reports, Accounts, Settings */}
+          {activeTab === 'home' && (
+            <OverviewTab
+              members={appState.members}
+              transactions={appState.transactions}
+              monthlySales={appState.monthlySales}
+              submissions={appState.memberTakaJoma}
+              netSummary={netSummary}
+              selectedMonth={selectedMonth}
+              scope={reportScope}
+              onAddMember={handleSaveMember}
+              onUpdateDepositStatus={handleUpdateDepositStatus}
+              onDeleteDeposit={handleDeleteDeposit}
+              onLoadSampleData={handleLoadSampleData}
+              onNavigate={handleNavigate}
+            />
+          )}
 
-        {/* Active Tab View matching Mobile 5 Tabs: Home, Ledger, Reports, Accounts, Settings */}
-        {activeTab === 'home' && (
-          <OverviewTab
-            members={appState.members}
-            transactions={appState.transactions}
-            monthlySales={appState.monthlySales}
-            submissions={appState.memberTakaJoma}
-            netSummary={netSummary}
-            selectedMonth={selectedMonth}
-            scope={reportScope}
-            onAddMember={handleSaveMember}
-            onUpdateDepositStatus={handleUpdateDepositStatus}
-            onDeleteDeposit={handleDeleteDeposit}
-            onLoadSampleData={handleLoadSampleData}
-            onNavigate={handleNavigate}
-          />
-        )}
+          {activeTab === 'ledger' && (
+            <LedgerTab
+              transactions={appState.transactions}
+              submissions={appState.memberTakaJoma}
+              selectedMonth={selectedMonth}
+              scope={reportScope}
+              onAddTransaction={handleAddTransaction}
+              onDeleteTransaction={handleDeleteTransaction}
+              onUpdateDepositStatus={handleUpdateDepositStatus}
+              onDeleteDeposit={handleDeleteDeposit}
+              onNavigate={handleNavigate}
+            />
+          )}
 
-        {activeTab === 'ledger' && (
-          <LedgerTab
-            transactions={appState.transactions}
-            submissions={appState.memberTakaJoma}
-            selectedMonth={selectedMonth}
-            scope={reportScope}
-            onAddTransaction={handleAddTransaction}
-            onDeleteTransaction={handleDeleteTransaction}
-            onUpdateDepositStatus={handleUpdateDepositStatus}
-            onDeleteDeposit={handleDeleteDeposit}
-            onNavigate={handleNavigate}
-          />
-        )}
+          {activeTab === 'reports' && (
+            <ReportsTab
+              members={appState.members}
+              transactions={appState.transactions}
+              monthlySales={appState.monthlySales}
+              submissions={appState.memberTakaJoma}
+              netSummary={netSummary}
+              selectedMonth={selectedMonth}
+              scope={reportScope}
+              selectedCategory={reportCategory}
+              onOpenReportsPopup={() => setIsReportsPopupOpen(true)}
+              onNavigate={handleNavigate}
+            />
+          )}
 
-        {activeTab === 'reports' && (
-          <ReportsTab
-            members={appState.members}
-            transactions={appState.transactions}
-            monthlySales={appState.monthlySales}
-            submissions={appState.memberTakaJoma}
-            netSummary={netSummary}
-            selectedMonth={selectedMonth}
-            scope={reportScope}
-            selectedCategory={reportCategory}
-            onOpenReportsPopup={() => setIsReportsPopupOpen(true)}
-            onNavigate={handleNavigate}
-          />
-        )}
+          {activeTab === 'accounts' && (
+            <AccountsTab
+              accountsBreakdown={accountsBreakdown}
+              transactions={appState.transactions}
+              submissions={appState.memberTakaJoma}
+            />
+          )}
 
-        {activeTab === 'accounts' && (
-          <AccountsTab
-            accountsBreakdown={accountsBreakdown}
-            transactions={appState.transactions}
-            submissions={appState.memberTakaJoma}
-          />
-        )}
+          {activeTab === 'settings' && (
+            <SettingsTab
+              appState={appState}
+              activeSubPage={settingsSubPage}
+              onSelectSubPage={(sub) => {
+                if (sub === 'main') {
+                  setIsSettingsPopupOpen(true);
+                } else {
+                  setSettingsSubPage(sub);
+                }
+              }}
+              onOpenSettingsPopup={() => setIsSettingsPopupOpen(true)}
+              selectedMonth={selectedMonth}
+              scope={reportScope}
+              netSummary={netSummary}
+              cloudUser={cloudUser}
+              cloudError={cloudError}
+              cloudBusy={cloudBusy}
+              voicePrefs={voicePrefs}
+              onUpdateVoicePrefs={handleUpdateVoicePrefs}
+              onGoogleSignIn={handleGoogleSignIn}
+              onGoogleRefresh={() => setCloudRefreshNonce((n) => n + 1)}
+              onPushLocalToCloud={handlePushLocalToCloud}
+              onGoogleSignOut={handleGoogleSignOut}
+              onImportBackupJson={handleImportBackupJson}
+              onExportBackupJson={handleExportBackupJson}
+              onUpdateOnlinePayment={handleUpdateOnlinePayment}
+              onAddTransaction={handleAddTransaction}
+              onSaveMember={handleSaveMember}
+              onBulkSaveMembers={handleBulkSaveMembers}
+              onToggleMemberActive={handleToggleMemberActive}
+              onDeleteMember={handleDeleteMember}
+              onSubmitDeposit={handleSubmitDeposit}
+              onUpdateDepositStatus={handleUpdateDepositStatus}
+              onSaveSalesRecord={handleSaveSalesRecord}
+              onBulkSaveSales={handleBulkSaveSales}
+              onDeleteSalesRecord={handleDeleteSalesRecord}
+              onSetAdminPin={handleSetAdminPin}
+              onUpdateMemberAppUrl={handleUpdateMemberAppUrl}
+              onLockSession={handleAppLogout}
+              onLoadSampleData={handleLoadSampleData}
+              onResetLocalData={handleResetLocalData}
+            />
+          )}
 
-        {activeTab === 'settings' && (
-          <SettingsTab
-            appState={appState}
-            activeSubPage={settingsSubPage}
-            onSelectSubPage={(sub) => {
-              if (sub === 'main') {
-                setIsSettingsPopupOpen(true);
-              } else {
-                setSettingsSubPage(sub);
-              }
-            }}
-            onOpenSettingsPopup={() => setIsSettingsPopupOpen(true)}
-            selectedMonth={selectedMonth}
-            scope={reportScope}
-            netSummary={netSummary}
-            cloudUser={cloudUser}
-            cloudError={cloudError}
-            cloudBusy={cloudBusy}
-            voicePrefs={voicePrefs}
-            onUpdateVoicePrefs={handleUpdateVoicePrefs}
-            onGoogleSignIn={handleGoogleSignIn}
-            onGoogleRefresh={() => setCloudRefreshNonce((n) => n + 1)}
-            onGoogleSignOut={handleGoogleSignOut}
-            onImportBackupJson={handleImportBackupJson}
-            onExportBackupJson={handleExportBackupJson}
-            onUpdateOnlinePayment={handleUpdateOnlinePayment}
-            onAddTransaction={handleAddTransaction}
-            onSaveMember={handleSaveMember}
-            onBulkSaveMembers={handleBulkSaveMembers}
-            onToggleMemberActive={handleToggleMemberActive}
-            onDeleteMember={handleDeleteMember}
-            onSubmitDeposit={handleSubmitDeposit}
-            onUpdateDepositStatus={handleUpdateDepositStatus}
-            onSaveSalesRecord={handleSaveSalesRecord}
-            onBulkSaveSales={handleBulkSaveSales}
-            onDeleteSalesRecord={handleDeleteSalesRecord}
-            onSetAdminPin={handleSetAdminPin}
-            onLockSession={() => setIsSessionLocked(true)}
-            onLoadSampleData={handleLoadSampleData}
-            onResetLocalData={handleResetLocalData}
-          />
-        )}
-
-        <footer className="no-print mt-10 border-t border-[#172842] pt-5 text-center text-xs text-[#738BA8]">
-          RANGPUR DEPOT · Rafiqul Islam Web Software
-        </footer>
+          <footer className="no-print mt-10 border-t border-[#172842] pt-5 text-center text-xs text-[#738BA8]">
+            RANGPUR DEPOT · Rafiqul Islam Web Software
+          </footer>
         </main>
       </div>
 

@@ -82,8 +82,8 @@ export const AccountsTab: React.FC<AccountsTabProps> = ({
   }, [selectedMethod, transactions, submissions]);
 
   return (
-    <div>
-      <div className="rounded-xl border border-[#1E3352] bg-[#0E1B2E] overflow-hidden divide-y divide-[#1E3352]">
+    <div className="w-full">
+      <div className="w-full rounded-xl border border-[#1E3352] bg-[#0E1B2E] overflow-hidden divide-y divide-[#1E3352]">
         {/* Payment Method Wise Total Header + Channel Summaries */}
         <section>
           <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-5 border-b border-[#1E3352]">

@@ -2,105 +2,143 @@ import { DepotNetSummary, MemberSalesDuesSummary } from '../types/depot';
 import { formatDisplayMonth, formatTaka } from './depotCalculators';
 
 export function downloadDepotReportPng(
-  month: string,
+  selectedMonth: string,
   netSummary: DepotNetSummary,
-  rows: MemberSalesDuesSummary[]
+  items: MemberSalesDuesSummary[]
 ): void {
-  const topRows = rows.slice(0, 18);
+  const rows = items.slice(0, 32);
+  const width = 1120;
   const rowHeight = 36;
-  const headerHeight = 190;
-  const footerHeight = 48;
-  const width = 960;
-  const height = headerHeight + Math.max(1, topRows.length) * rowHeight + footerHeight + 56;
+  const headerHeight = 230;
+  const footerHeight = 64;
+  const height = headerHeight + Math.max(1, rows.length) * rowHeight + footerHeight;
 
   const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
+  const scale = 2;
+  canvas.width = width * scale;
+  canvas.height = height * scale;
+
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
+  ctx.scale(scale, scale);
 
-  // Background
+  // Dark Navy Background
   ctx.fillStyle = '#070E1A';
   ctx.fillRect(0, 0, width, height);
 
-  // Header panel
+  // Header Banner
   ctx.fillStyle = '#0E1B2E';
-  ctx.fillRect(32, 24, width - 64, 134);
-  ctx.strokeStyle = '#243B5E';
+  ctx.fillRect(28, 24, width - 56, 150);
+  ctx.strokeStyle = '#1E3352';
   ctx.lineWidth = 1.5;
-  ctx.strokeRect(32, 24, width - 64, 134);
+  ctx.strokeRect(28, 24, width - 56, 150);
 
   ctx.fillStyle = '#00D4FF';
-  ctx.font = '700 14px "Plus Jakarta Sans", sans-serif';
-  ctx.fillText('RANGPUR DEPOT · RAFIQUL ISLAM', 52, 54);
+  ctx.font = '700 22px system-ui, -apple-system, sans-serif';
+  ctx.fillText('RANGPUR DEPOT — Rafiqul Islam', 48, 62);
+
+  ctx.fillStyle = '#9CB3D1';
+  ctx.font = '500 14px system-ui, -apple-system, sans-serif';
+  ctx.fillText(`Sales, Deposit & Dues Report · ${formatDisplayMonth(selectedMonth)}`, 48, 86);
+
+  // KPI Metrics Row
+  const cards = [
+    { label: 'TP + VAT Sales', value: formatTaka(netSummary.totalSales), color: '#00D4FF' },
+    { label: 'Approved Deposit', value: formatTaka(netSummary.totalDeposits), color: '#34F59B' },
+    { label: 'Pending Deposit', value: formatTaka(netSummary.pendingDeposits), color: '#FBBF24' },
+    { label: 'Total Dues', value: formatTaka(netSummary.totalDues), color: '#FB7185' },
+  ];
+  const cardWidth = (width - 96 - 36) / 4;
+  cards.forEach((c, idx) => {
+    const x = 48 + idx * (cardWidth + 12);
+    ctx.fillStyle = '#091322';
+    ctx.fillRect(x, 102, cardWidth, 56);
+    ctx.strokeStyle = '#1E3352';
+    ctx.strokeRect(x, 102, cardWidth, 56);
+
+    ctx.fillStyle = '#9CB3D1';
+    ctx.font = '500 11px system-ui, -apple-system, sans-serif';
+    ctx.fillText(c.label, x + 12, 121);
+
+    ctx.fillStyle = c.color;
+    ctx.font = '700 16px ui-monospace, SFMono-Regular, monospace';
+    ctx.fillText(c.value, x + 12, 145);
+  });
+
+  // Table Header
+  const tableTop = 192;
+  ctx.fillStyle = '#0C192C';
+  ctx.fillRect(28, tableTop, width - 56, 36);
+  ctx.strokeStyle = '#1E3352';
+  ctx.strokeRect(28, tableTop, width - 56, 36);
 
   ctx.fillStyle = '#F8FBFF';
-  ctx.font = '700 24px "Plus Jakarta Sans", sans-serif';
-  ctx.fillText(`Sales & Taka Joma Report — ${formatDisplayMonth(month)}`, 52, 86);
-
-  ctx.fillStyle = '#9CB3D1';
-  ctx.font = '500 14px "JetBrains Mono", monospace';
-  ctx.fillText(
-    `MPO TP+VAT: ${formatTaka(netSummary.totalSales)}   |   Approved Joma: ${formatTaka(netSummary.totalDeposits)}   |   Dues: ${formatTaka(netSummary.totalDues)}`,
-    52,
-    126
-  );
-
-  // Table headers
-  let y = headerHeight;
-  ctx.fillStyle = '#102036';
-  ctx.fillRect(32, y, width - 64, 34);
-  ctx.fillStyle = '#9CB3D1';
-  ctx.font = '600 12px "Plus Jakarta Sans", sans-serif';
-  ctx.fillText('Member', 48, y + 22);
-  ctx.fillText('Role / Area', 280, y + 22);
+  ctx.font = '700 12px system-ui, -apple-system, sans-serif';
+  ctx.fillText('Member', 44, tableTop + 22);
+  ctx.fillText('Code / Area', 340, tableTop + 22);
   ctx.textAlign = 'right';
-  ctx.fillText('TP+VAT', 610, y + 22);
-  ctx.fillText('Approved Joma', 760, y + 22);
-  ctx.fillText('Dues', 908, y + 22);
+  ctx.fillText('TP+VAT Sales', 700, tableTop + 22);
+  ctx.fillText('Approved Joma', 890, tableTop + 22);
+  ctx.fillText('Dues / Adv', width - 44, tableTop + 22);
   ctx.textAlign = 'left';
 
-  y += 38;
-  if (topRows.length === 0) {
+  if (rows.length === 0) {
     ctx.fillStyle = '#9CB3D1';
-    ctx.font = '400 14px "Plus Jakarta Sans", sans-serif';
-    ctx.fillText('No member sales or deposit records for this month.', 48, y + 24);
+    ctx.font = '500 13px system-ui, -apple-system, sans-serif';
+    ctx.fillText('No member records in this period.', 44, tableTop + 62);
   } else {
-    topRows.forEach((row, idx) => {
-      if (idx % 2 === 1) {
-        ctx.fillStyle = '#0B1526';
-        ctx.fillRect(32, y, width - 64, rowHeight);
-      }
+    rows.forEach((m, idx) => {
+      const y = tableTop + 36 + idx * rowHeight;
+      ctx.fillStyle = idx % 2 === 0 ? '#091322' : '#0B1628';
+      ctx.fillRect(28, y, width - 56, rowHeight);
+      ctx.strokeStyle = '#172842';
+      ctx.beginPath();
+      ctx.moveTo(28, y + rowHeight);
+      ctx.lineTo(width - 28, y + rowHeight);
+      ctx.stroke();
+
       ctx.fillStyle = '#F8FBFF';
-      ctx.font = '600 13px "Plus Jakarta Sans", sans-serif';
-      ctx.fillText(`${row.name}${row.code ? ` (${row.code})` : ''}`.slice(0, 32), 48, y + 23);
+      ctx.font = '600 12px system-ui, -apple-system, sans-serif';
+      ctx.fillText(`${idx + 1}. ${m.name}`.slice(0, 32), 44, y + 22);
 
       ctx.fillStyle = '#9CB3D1';
-      ctx.font = '400 12px "Plus Jakarta Sans", sans-serif';
-      ctx.fillText(`${row.designation || 'MPO'} · ${row.area || row.depot || '-'}`.slice(0, 28), 280, y + 23);
+      ctx.font = '400 12px system-ui, -apple-system, sans-serif';
+      const meta = [m.code, m.designation, m.area].filter(Boolean).join(' · ').slice(0, 30);
+      ctx.fillText(meta || '-', 340, y + 22);
 
       ctx.textAlign = 'right';
-      ctx.font = '500 13px "JetBrains Mono", monospace';
-      ctx.fillStyle = '#F8FBFF';
-      ctx.fillText(formatTaka(row.totalSales), 610, y + 23);
+      ctx.font = '600 12px ui-monospace, SFMono-Regular, monospace';
+      ctx.fillStyle = '#D4E2F4';
+      ctx.fillText(formatTaka(m.totalSales), 700, y + 22);
 
       ctx.fillStyle = '#34F59B';
-      ctx.fillText(formatTaka(row.approvedJoma), 760, y + 23);
+      ctx.fillText(formatTaka(m.approvedJoma), 890, y + 22);
 
-      ctx.fillStyle = row.dues > 0 ? '#FB7185' : '#9CB3D1';
-      ctx.fillText(formatTaka(row.dues), 908, y + 23);
+      ctx.fillStyle = m.advance > 0 ? '#34F59B' : m.dues > 0 ? '#FB7185' : '#9CB3D1';
+      ctx.fillText(
+        m.advance > 0 ? `Adv ${formatTaka(m.advance)}` : formatTaka(m.dues),
+        width - 44,
+        y + 22
+      );
       ctx.textAlign = 'left';
-
-      y += rowHeight;
     });
   }
 
   ctx.fillStyle = '#738BA8';
-  ctx.font = '400 11px "Plus Jakarta Sans", sans-serif';
-  ctx.fillText(`Generated on ${new Date().toLocaleDateString('en-GB')} · Rafiqul Islam Web & Mobile Portal`, 32, height - 20);
+  ctx.font = '500 11px system-ui, -apple-system, sans-serif';
+  ctx.fillText(
+    `Generated on ${new Date().toLocaleDateString('en-GB')} · RANGPUR DEPOT Web & Mobile Portal`,
+    44,
+    height - 22
+  );
 
-  const link = document.createElement('a');
-  link.download = `rangpur-depot-report-${month}.png`;
-  link.href = canvas.toDataURL('image/png');
-  link.click();
+  canvas.toBlob((blob) => {
+    if (!blob) return;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `rangpur-depot-report-${selectedMonth || 'all'}.png`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }, 'image/png');
 }

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   Clipboard,
@@ -8,17 +8,21 @@ import {
   Database,
   Download,
   FileSpreadsheet,
+  Globe,
   ImageDown,
+  LogOut,
   Pencil,
   Plus,
   RefreshCw,
   Search,
   SlidersHorizontal,
+  Smartphone,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
 import { User } from 'firebase/auth';
+import { AuthorizedDomainAlert } from './AuthorizedDomainAlert';
 import {
   DepotAppState,
   DepotNetSummary,
@@ -40,6 +44,7 @@ import {
   compareMembersByHierarchy,
   formatDisplayMonth,
   formatTaka,
+  getLiveWebsiteBaseUrl,
   isDaDesignation,
   isDistributionMember,
   todayIso,
@@ -105,6 +110,7 @@ interface SettingsTabProps {
   onUpdateVoicePrefs: (next: VoiceCallCenterPrefs) => void;
   onGoogleSignIn: () => Promise<void>;
   onGoogleRefresh: () => void;
+  onPushLocalToCloud: () => Promise<number>;
   onGoogleSignOut: () => Promise<void>;
   onImportBackupJson: (file: File) => Promise<void>;
   onExportBackupJson: () => void;
@@ -120,6 +126,7 @@ interface SettingsTabProps {
   onBulkSaveSales: (records: MonthlySalesRecord[]) => Promise<void>;
   onDeleteSalesRecord: (id: string) => Promise<void>;
   onSetAdminPin: (pin: string) => void;
+  onUpdateMemberAppUrl: (url: string) => Promise<void>;
   onLockSession: () => void;
   onLoadSampleData: () => void;
   onResetLocalData: () => void;
@@ -128,7 +135,6 @@ interface SettingsTabProps {
 export const SettingsTab: React.FC<SettingsTabProps> = ({
   appState,
   activeSubPage,
-  onSelectSubPage,
   onOpenSettingsPopup,
   selectedMonth,
   scope,
@@ -140,6 +146,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   onUpdateVoicePrefs,
   onGoogleSignIn,
   onGoogleRefresh,
+  onPushLocalToCloud,
   onGoogleSignOut,
   onImportBackupJson,
   onExportBackupJson,
@@ -155,11 +162,11 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   onBulkSaveSales,
   onDeleteSalesRecord,
   onSetAdminPin,
+  onUpdateMemberAppUrl,
   onLockSession,
   onLoadSampleData,
   onResetLocalData,
 }) => {
-  // Member form state (aligned with spreadsheet columns: SN, Name, Code, Designation, Market, Area, Mobile, Role, Joining Date, Zone, Active)
   const [memberSearch, setMemberSearch] = useState('');
   const [editingMemberId, setEditingMemberId] = useState<string | null>(null);
   const [newName, setNewName] = useState('');
@@ -176,13 +183,11 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const [distDesignation, setDistDesignation] = useState('DA');
   const [savingMember, setSavingMember] = useState(false);
 
-  // Member sheet bulk import/paste state
   const [showPasteBox, setShowPasteBox] = useState(false);
   const [pasteRowsText, setPasteRowsText] = useState('');
   const [memberImportStatus, setMemberImportStatus] = useState('');
   const [memberImportError, setMemberImportError] = useState('');
 
-  // Sales upload state
   const [salesMemberId, setSalesMemberId] = useState('');
   const [salesMonth, setSalesMonth] = useState(selectedMonth);
   const [tpSales, setTpSales] = useState('');
@@ -194,30 +199,31 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const [uploadError, setUploadError] = useState('');
   const [savingSales, setSavingSales] = useState(false);
 
-  // Portal links state
   const [linkMemberCode, setLinkMemberCode] = useState('');
   const [copiedLink, setCopiedLink] = useState(false);
+  const [mobileSiteUrlInput, setMobileSiteUrlInput] = useState(
+    () => appState.memberAppDownloadUrl || getLiveWebsiteBaseUrl()
+  );
+  const [savingMobileSiteUrl, setSavingMobileSiteUrl] = useState(false);
+  const [mobileSiteSavedNotice, setMobileSiteSavedNotice] = useState('');
 
-  // Quick ledger entry from Online Payment
+  useEffect(() => {
+    if (appState.memberAppDownloadUrl) {
+      setMobileSiteUrlInput(appState.memberAppDownloadUrl);
+    }
+  }, [appState.memberAppDownloadUrl]);
+
   const [paymentQuickAmount, setPaymentQuickAmount] = useState<Record<string, string>>({});
   const [paymentQuickNote, setPaymentQuickNote] = useState('');
 
-  // Passcode form
   const [pinInput, setPinInput] = useState('');
   const [pinSavedNotice, setPinSavedNotice] = useState('');
+  const [cloudSyncNotice, setCloudSyncNotice] = useState('');
 
   const salesMembers = useMemo(
     () =>
       appState.members
         .filter((m) => !isDistributionMember(m))
-        .sort(compareMembersByHierarchy),
-    [appState.members]
-  );
-
-  const distributionMembers = useMemo(
-    () =>
-      appState.members
-        .filter((m) => isDistributionMember(m))
         .sort(compareMembersByHierarchy),
     [appState.members]
   );
@@ -536,13 +542,15 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const handleRecordChannelPayment = async (channel: PaymentChannel, accNum: string) => {
     const rawAmt = Number.parseFloat(paymentQuickAmount[channel] || '');
     if (!Number.isFinite(rawAmt) || rawAmt <= 0) return;
+    const methodLabel =
+      channel === 'NAGAD' ? 'Nagad' : channel === 'BKASH' ? 'Bkash' : 'Transfer';
     await onAddTransaction({
       type: 'income',
       amount: rawAmt,
       account: channel === 'BANK' ? 'bank' : 'mobile_bank',
       date: todayIso(),
-      category: `Online Payment (${channel})`,
-      note: `${channel}${accNum ? ` ${accNum}` : ''}${paymentQuickNote ? ` · ${paymentQuickNote}` : ''}`,
+      category: `Online Payment (${methodLabel})`,
+      note: `${methodLabel}${accNum ? ` ${accNum}` : ''}${paymentQuickNote ? ` · ${paymentQuickNote}` : ''}`,
     });
     setPaymentQuickAmount((prev) => ({ ...prev, [channel]: '' }));
   };
@@ -820,7 +828,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 <h3 className="text-base font-semibold text-[#F8FBFF]">
                   Member List ({filteredSalesMembers.length})
                 </h3>
-                <div className="relative max-w-xs w-full">
+                <div className="relative flex-1 sm:max-w-md w-full">
                   <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#738BA8]" />
                   <input
                     type="search"
@@ -1217,7 +1225,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 <h3 className="text-base font-semibold text-[#F8FBFF]">
                   Saved Sales Records ({enrichedScopedSales.length})
                 </h3>
-                <div className="relative max-w-xs w-full">
+                <div className="relative flex-1 sm:max-w-md w-full">
                   <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#738BA8]" />
                   <input
                     type="search"
@@ -1241,7 +1249,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                       className="bg-[#1E3352] hover:bg-[#243B5E] transition-colors"
                     >
                       <div className="grid grid-cols-2 sm:grid-cols-5 gap-px">
-                        {/* 1. SN */}
                         <div className="flex flex-col bg-[#091322]">
                           <span className="border-b border-[#172842] bg-[#0C192C] px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-[#9CB3D1]">
                             SN
@@ -1250,8 +1257,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                             {idx + 1}
                           </span>
                         </div>
-
-                        {/* 2. Employee Name */}
                         <div className="flex flex-col bg-[#091322]">
                           <span className="border-b border-[#172842] bg-[#0C192C] px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-[#9CB3D1]">
                             Employee Name
@@ -1260,8 +1265,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                             {s.name || '-'}
                           </span>
                         </div>
-
-                        {/* 3. Code */}
                         <div className="flex flex-col bg-[#091322]">
                           <span className="border-b border-[#172842] bg-[#0C192C] px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-[#9CB3D1]">
                             Code
@@ -1270,8 +1273,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                             {s.code || '-'}
                           </span>
                         </div>
-
-                        {/* 4. Designation */}
                         <div className="flex flex-col bg-[#091322]">
                           <span className="border-b border-[#172842] bg-[#0C192C] px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-[#9CB3D1]">
                             Designation
@@ -1280,8 +1281,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                             {s.designation || '-'}
                           </span>
                         </div>
-
-                        {/* 5. Area */}
                         <div className="flex flex-col bg-[#091322]">
                           <span className="border-b border-[#172842] bg-[#0C192C] px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-[#9CB3D1]">
                             Area
@@ -1290,8 +1289,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                             {s.area || '-'}
                           </span>
                         </div>
-
-                        {/* 6. Market */}
                         <div className="flex flex-col bg-[#091322]">
                           <span className="border-b border-[#172842] bg-[#0C192C] px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-[#9CB3D1]">
                             Market
@@ -1300,8 +1297,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                             {s.market || '-'}
                           </span>
                         </div>
-
-                        {/* 7. Zone */}
                         <div className="flex flex-col bg-[#091322]">
                           <span className="border-b border-[#172842] bg-[#0C192C] px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-[#9CB3D1]">
                             Zone
@@ -1310,8 +1305,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                             {s.zone || '-'}
                           </span>
                         </div>
-
-                        {/* 8. Sale Value */}
                         <div className="flex flex-col bg-[#091322]">
                           <span className="border-b border-[#172842] bg-[#0C192C] px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-[#9CB3D1]">
                             Sale Value
@@ -1322,8 +1315,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                             })}
                           </span>
                         </div>
-
-                        {/* 9. Sales TP */}
                         <div className="flex flex-col bg-[#091322]">
                           <span className="border-b border-[#172842] bg-[#0C192C] px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-[#9CB3D1]">
                             Sales TP
@@ -1334,8 +1325,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                             })}
                           </span>
                         </div>
-
-                        {/* 10. Action */}
                         <div className="flex flex-col bg-[#091322]">
                           <span className="border-b border-[#172842] bg-[#0C192C] px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-[#9CB3D1]">
                             Action
@@ -1391,75 +1380,85 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 value={paymentQuickNote}
                 onChange={(e) => setPaymentQuickNote(e.target.value)}
                 placeholder="TrxID or sender name..."
-                className="w-full max-w-md rounded-lg border border-[#243B5E] bg-[#091322] px-3 py-2 text-xs text-[#F8FBFF]"
+                className="w-full rounded-lg border border-[#243B5E] bg-[#091322] px-3 py-2 text-xs text-[#F8FBFF]"
               />
             </div>
 
             <div className="divide-y divide-[#1E3352] bg-[#091322]">
-              {appState.onlinePaymentConfig.accounts.map((acc) => (
-                <div
-                  key={acc.id}
-                  className="p-4 sm:p-5 space-y-3"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm font-semibold text-[#F8FBFF]">{acc.channel}</span>
-                    <label className="inline-flex items-center gap-2 text-xs text-[#9CB3D1] cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={acc.isEnabled}
-                        onChange={(e) =>
-                          handleAccountChange(acc.channel, { isEnabled: e.target.checked })
-                        }
-                        className="h-4 w-4 accent-[#00D4FF]"
-                      />
-                      <span>Active</span>
-                    </label>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <input
-                      type="text"
-                      value={acc.accountNumber}
-                      onChange={(e) =>
-                        handleAccountChange(acc.channel, { accountNumber: e.target.value })
-                      }
-                      placeholder={`${acc.channel} A/C Number`}
-                      className="rounded-lg border border-[#1E3352] bg-[#0E1B2E] px-3 py-2 font-mono-num text-xs text-[#F8FBFF] min-h-[38px]"
-                    />
-                    <input
-                      type="text"
-                      value={acc.accountType}
-                      onChange={(e) =>
-                        handleAccountChange(acc.channel, { accountType: e.target.value })
-                      }
-                      placeholder="Type (Personal / Bank)"
-                      className="rounded-lg border border-[#1E3352] bg-[#0E1B2E] px-3 py-2 text-xs text-[#F8FBFF] min-h-[38px]"
-                    />
-                  </div>
-                  <div className="flex items-center gap-2 pt-1 border-t border-[#172842]">
-                    <input
-                      type="number"
-                      min="1"
-                      step="any"
-                      value={paymentQuickAmount[acc.channel] || ''}
-                      onChange={(e) =>
-                        setPaymentQuickAmount((prev) => ({
-                          ...prev,
-                          [acc.channel]: e.target.value,
-                        }))
-                      }
-                      placeholder="Quick entry ৳"
-                      className="flex-1 rounded-lg border border-[#1E3352] bg-[#0E1B2E] px-3 py-1.5 font-mono-num text-xs text-[#F8FBFF] min-h-[36px]"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => void handleRecordChannelPayment(acc.channel, acc.accountNumber)}
-                      className="rounded-lg bg-[#34F59B] px-3 py-1.5 text-xs font-semibold text-[#052315] hover:bg-[#5BFFA8] min-h-[36px] cursor-pointer"
+              {appState.onlinePaymentConfig.accounts
+                .filter((acc) => acc.channel !== 'ROCKET')
+                .map((acc) => {
+                  const channelLabel =
+                    acc.channel === 'NAGAD'
+                      ? 'Nagad'
+                      : acc.channel === 'BKASH'
+                        ? 'Bkash'
+                        : 'IBBL / Transfer';
+                  return (
+                    <div
+                      key={acc.id}
+                      className="p-4 sm:p-5 space-y-3"
                     >
-                      Record Income
-                    </button>
-                  </div>
-                </div>
-              ))}
+                      <div className="flex items-center justify-between">
+                        <span className="text-sm font-semibold text-[#F8FBFF]">{channelLabel}</span>
+                        <label className="inline-flex items-center gap-2 text-xs text-[#9CB3D1] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={acc.isEnabled}
+                            onChange={(e) =>
+                              handleAccountChange(acc.channel, { isEnabled: e.target.checked })
+                            }
+                            className="h-4 w-4 accent-[#00D4FF]"
+                          />
+                          <span>Active</span>
+                        </label>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <input
+                          type="text"
+                          value={acc.accountNumber}
+                          onChange={(e) =>
+                            handleAccountChange(acc.channel, { accountNumber: e.target.value })
+                          }
+                          placeholder={`${channelLabel} A/C Number`}
+                          className="rounded-lg border border-[#1E3352] bg-[#0E1B2E] px-3 py-2 font-mono-num text-xs text-[#F8FBFF] min-h-[38px]"
+                        />
+                        <input
+                          type="text"
+                          value={acc.accountType}
+                          onChange={(e) =>
+                            handleAccountChange(acc.channel, { accountType: e.target.value })
+                          }
+                          placeholder="Type (Personal / IBBL / Transfer)"
+                          className="rounded-lg border border-[#1E3352] bg-[#0E1B2E] px-3 py-2 text-xs text-[#F8FBFF] min-h-[38px]"
+                        />
+                      </div>
+                      <div className="flex items-center gap-2 pt-1 border-t border-[#172842]">
+                        <input
+                          type="number"
+                          min="1"
+                          step="any"
+                          value={paymentQuickAmount[acc.channel] || ''}
+                          onChange={(e) =>
+                            setPaymentQuickAmount((prev) => ({
+                              ...prev,
+                              [acc.channel]: e.target.value,
+                            }))
+                          }
+                          placeholder="Quick entry ৳"
+                          className="flex-1 rounded-lg border border-[#1E3352] bg-[#0E1B2E] px-3 py-1.5 font-mono-num text-xs text-[#F8FBFF] min-h-[36px]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => void handleRecordChannelPayment(acc.channel, acc.accountNumber)}
+                          className="rounded-lg bg-[#34F59B] px-3 py-1.5 text-xs font-semibold text-[#052315] hover:bg-[#5BFFA8] min-h-[36px] cursor-pointer"
+                        >
+                          Record Income
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
             </div>
           </section>
         );
@@ -1479,54 +1478,127 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 
       case 'web_portal_links':
         return (
-          <section className="p-4 sm:p-5">
-            <h3 className="text-base font-semibold text-[#F8FBFF]">
-              Web Software &amp; Member Portal Links
-            </h3>
-            <p className="mt-1 text-sm text-[#9CB3D1]">
-              Generate a direct web portal link for any MPO, AM, or DA to open their view in any browser.
-            </p>
-            <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-medium text-[#9CB3D1] mb-1.5">
-                  Select Member
-                </label>
-                <select
-                  value={linkMemberCode}
-                  onChange={(e) => setLinkMemberCode(e.target.value)}
-                  className="w-full rounded-lg border border-[#243B5E] bg-[#091322] px-3 py-2 text-sm text-[#F8FBFF] min-h-[42px]"
-                >
-                  <option value="">General Web Portal Link</option>
-                  {salesMembers.map((m) => (
-                    <option key={m.id} value={m.code || m.name}>
-                      {m.name} ({m.code || m.designation || 'Member'})
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-[#9CB3D1] mb-1.5">
-                  Shareable Web Link
-                </label>
+          <div className="divide-y divide-[#1E3352]">
+            {/* Mobile App Website Connection (synced to users/{uid}/appConfig/member_app_link) */}
+            <section className="p-4 sm:p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    readOnly
-                    value={generatedWebUrl}
-                    className="w-full rounded-lg border border-[#243B5E] bg-[#091322] px-3 py-2 font-mono-num text-xs text-[#D4E2F4] min-h-[42px]"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleCopyWebLink}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#00D4FF] px-4 py-2 text-xs font-semibold text-[#061325] hover:bg-[#38E1FF] min-h-[42px] whitespace-nowrap shrink-0 cursor-pointer"
+                  <Smartphone className="h-4 w-4 text-[#00D4FF]" />
+                  <h3 className="text-base font-semibold text-[#F8FBFF]">
+                    Mobile App &lt;-&gt; Live Website Connection
+                  </h3>
+                </div>
+                <span
+                  className={`inline-flex items-center gap-1.5 text-xs font-medium ${
+                    cloudUser ? 'text-[#34F59B]' : 'text-amber-300'
+                  }`}
+                >
+                  <Globe className="h-3.5 w-3.5" />
+                  <span>
+                    {cloudUser
+                      ? '2-Way Cloud Sync Active (Website <-> Mobile)'
+                      : 'Sign in with Google Cloud Sync to push URL to Mobile App'}
+                  </span>
+                </span>
+              </div>
+
+              <p className="text-sm text-[#9CB3D1]">
+                Any changes made on the website update the mobile app immediately, and any mobile update syncs right back here. Save this live website URL below so the mobile app opens this exact portal.
+              </p>
+
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="url"
+                  value={mobileSiteUrlInput}
+                  onChange={(e) => setMobileSiteUrlInput(e.target.value)}
+                  placeholder="https://..."
+                  className="flex-1 rounded-lg border border-[#243B5E] bg-[#091322] px-3 py-2 font-mono-num text-xs text-[#F8FBFF] min-h-[42px]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setMobileSiteUrlInput(getLiveWebsiteBaseUrl())}
+                  className="rounded-lg border border-[#243B5E] bg-[#091322] px-3.5 py-2 text-xs font-medium text-[#D4E2F4] hover:bg-[#13243C] min-h-[42px] whitespace-nowrap cursor-pointer"
+                >
+                  Use Current Live URL
+                </button>
+                <button
+                  type="button"
+                  disabled={savingMobileSiteUrl}
+                  onClick={async () => {
+                    setSavingMobileSiteUrl(true);
+                    setMobileSiteSavedNotice('');
+                    try {
+                      await onUpdateMemberAppUrl(mobileSiteUrlInput.trim() || getLiveWebsiteBaseUrl());
+                      setMobileSiteSavedNotice(
+                        cloudUser
+                          ? 'Website URL synced to mobile app database.'
+                          : 'Saved locally (connect Google Cloud Sync to push to mobile).'
+                      );
+                      setTimeout(() => setMobileSiteSavedNotice(''), 2500);
+                    } finally {
+                      setSavingMobileSiteUrl(false);
+                    }
+                  }}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#00D4FF] px-4 py-2 text-xs font-semibold text-[#061325] hover:bg-[#38E1FF] disabled:opacity-60 min-h-[42px] whitespace-nowrap cursor-pointer"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  <span>{savingMobileSiteUrl ? 'Syncing...' : 'Save & Sync to Mobile'}</span>
+                </button>
+              </div>
+              {mobileSiteSavedNotice && (
+                <p className="text-xs font-medium text-[#34F59B]">{mobileSiteSavedNotice}</p>
+              )}
+            </section>
+
+            <section className="p-4 sm:p-5">
+              <h3 className="text-base font-semibold text-[#F8FBFF]">
+                Web Software &amp; Member Portal Links
+              </h3>
+              <p className="mt-1 text-sm text-[#9CB3D1]">
+                Generate a direct web portal link for any MPO, AM, or DA to open their view in any browser.
+              </p>
+              <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-[#9CB3D1] mb-1.5">
+                    Select Member
+                  </label>
+                  <select
+                    value={linkMemberCode}
+                    onChange={(e) => setLinkMemberCode(e.target.value)}
+                    className="w-full rounded-lg border border-[#243B5E] bg-[#091322] px-3 py-2 text-sm text-[#F8FBFF] min-h-[42px]"
                   >
-                    {copiedLink ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
-                    <span>{copiedLink ? 'Copied' : 'Copy'}</span>
-                  </button>
+                    <option value="">General Web Portal Link</option>
+                    {salesMembers.map((m) => (
+                      <option key={m.id} value={m.code || m.name}>
+                        {m.name} ({m.code || m.designation || 'Member'})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#9CB3D1] mb-1.5">
+                    Shareable Web Link
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      readOnly
+                      value={generatedWebUrl}
+                      className="w-full rounded-lg border border-[#243B5E] bg-[#091322] px-3 py-2 font-mono-num text-xs text-[#D4E2F4] min-h-[42px]"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleCopyWebLink}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#00D4FF] px-4 py-2 text-xs font-semibold text-[#061325] hover:bg-[#38E1FF] min-h-[42px] whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      {copiedLink ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+                      <span>{copiedLink ? 'Copied' : 'Copy'}</span>
+                    </button>
+                  </div>
                 </div>
               </div>
-            </div>
-          </section>
+            </section>
+          </div>
         );
 
       case 'cloud_sync':
@@ -1561,11 +1633,33 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 <>
                   <button
                     type="button"
-                    onClick={onGoogleRefresh}
-                    className="inline-flex items-center gap-2 rounded-lg border border-[#243B5E] bg-[#091322] px-4 py-2 text-xs font-medium text-[#F8FBFF] hover:bg-[#13243C] min-h-[42px] cursor-pointer"
+                    disabled={cloudBusy}
+                    onClick={() => {
+                      setCloudSyncNotice('');
+                      onGoogleRefresh();
+                      setCloudSyncNotice('Cloud listeners refreshed from mobile database.');
+                      setTimeout(() => setCloudSyncNotice(''), 2500);
+                    }}
+                    className="inline-flex items-center gap-2 rounded-lg border border-[#243B5E] bg-[#091322] px-4 py-2 text-xs font-medium text-[#F8FBFF] hover:bg-[#13243C] disabled:opacity-60 min-h-[42px] cursor-pointer"
                   >
                     <RefreshCw className="h-4 w-4 text-[#00D4FF]" />
                     <span>Sync Now</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={cloudBusy}
+                    onClick={async () => {
+                      setCloudSyncNotice('');
+                      const count = await onPushLocalToCloud();
+                      if (count > 0) {
+                        setCloudSyncNotice(`Uploaded ${count} local record(s) to Google Cloud.`);
+                        setTimeout(() => setCloudSyncNotice(''), 3000);
+                      }
+                    }}
+                    className="inline-flex items-center gap-2 rounded-lg border border-[#243B5E] bg-[#091322] px-4 py-2 text-xs font-medium text-[#34F59B] hover:bg-[#13243C] disabled:opacity-60 min-h-[42px] cursor-pointer"
+                  >
+                    <Upload className="h-4 w-4" />
+                    <span>{cloudBusy ? 'Syncing...' : 'Push Local to Cloud'}</span>
                   </button>
                   <button
                     type="button"
@@ -1577,11 +1671,10 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 </>
               )}
             </div>
-            {cloudError && (
-              <p className="mt-3 rounded-lg border border-[#FB7185]/35 bg-[#FB7185]/10 p-3 text-xs text-[#FDA4AF]">
-                {cloudError}
-              </p>
+            {cloudSyncNotice && (
+              <p className="mt-3 text-xs font-medium text-[#34F59B]">{cloudSyncNotice}</p>
             )}
+            {cloudError && <AuthorizedDomainAlert error={cloudError} className="mt-3" />}
           </section>
         );
 
@@ -1652,14 +1745,31 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
       case 'security':
         return (
           <section className="p-4 sm:p-5 space-y-4">
-            <h3 className="text-base font-semibold text-[#F8FBFF]">Admin Passcode Lock</h3>
-            <div className="flex flex-wrap items-center gap-2.5 max-w-md">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-base font-semibold text-[#F8FBFF]">
+                  Admin Password &amp; Login Session
+                </h3>
+                <p className="text-xs text-[#9CB3D1] mt-0.5">
+                  Admin Login ID: <code className="font-mono-num text-[#00D4FF]">{appState.adminAuth.loginId || 'rangpur'}</code> (default password: <code className="font-mono-num text-[#D4E2F4]">rangpur</code>)
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onLockSession}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#FB7185]/40 bg-[#FB7185]/10 px-3.5 py-2 text-xs font-semibold text-[#FDA4AF] hover:bg-[#FB7185]/20 min-h-[38px] cursor-pointer"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                <span>Logout to Login Screen</span>
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-2.5 w-full">
               <input
                 type="password"
                 value={pinInput}
                 onChange={(e) => setPinInput(e.target.value)}
-                placeholder="Enter new passcode (4+ chars)"
-                className="flex-1 rounded-lg border border-[#243B5E] bg-[#091322] px-3 py-2 text-sm text-[#F8FBFF] min-h-[42px]"
+                placeholder="Enter new admin password (4+ chars)"
+                className="flex-1 min-w-[200px] rounded-lg border border-[#243B5E] bg-[#091322] px-3 py-2 text-sm text-[#F8FBFF] min-h-[42px]"
               />
               <button
                 type="button"
@@ -1667,12 +1777,12 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                   if (pinInput.trim().length < 4) return;
                   onSetAdminPin(pinInput.trim());
                   setPinInput('');
-                  setPinSavedNotice('Passcode updated.');
+                  setPinSavedNotice('Admin password updated & synced.');
                   setTimeout(() => setPinSavedNotice(''), 2000);
                 }}
                 className="rounded-lg bg-[#00D4FF] px-4 py-2 text-xs font-semibold text-[#061325] min-h-[42px] cursor-pointer"
               >
-                Save Passcode
+                Save Password
               </button>
             </div>
             {pinSavedNotice && <p className="text-xs text-[#34F59B]">{pinSavedNotice}</p>}
@@ -1680,17 +1790,10 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               <div className="flex flex-wrap gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={onLockSession}
-                  className="rounded-lg border border-[#243B5E] bg-[#091322] px-4 py-2 text-xs font-medium text-[#F8FBFF] min-h-[40px] cursor-pointer"
-                >
-                  Lock Session Now
-                </button>
-                <button
-                  type="button"
                   onClick={() => onSetAdminPin('')}
                   className="rounded-lg border border-[#FB7185]/40 px-4 py-2 text-xs font-medium text-[#FB7185] min-h-[40px] cursor-pointer"
                 >
-                  Remove Passcode
+                  Reset to Default Password (rangpur)
                 </button>
               </div>
             )}
@@ -1700,13 +1803,12 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   };
 
   return (
-    <div>
-      <div className="rounded-xl border border-[#1E3352] bg-[#0E1B2E] overflow-hidden divide-y divide-[#1E3352]">
-        {/* Compact Settings Sub-page Header with Pop-up Switcher */}
-        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-5">
-          <div className="flex items-center gap-3 min-w-0">
+    <div className="w-full">
+      <div className="w-full rounded-xl border border-[#1E3352] bg-[#0E1B2E] overflow-hidden divide-y divide-[#1E3352]">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 sm:px-4">
+          <div className="flex items-center gap-2.5 min-w-0">
             {activeMenuItem && (
-              <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#243B5E] bg-[#091322] shrink-0">
+              <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#243B5E] bg-[#091322] shrink-0">
                 <activeMenuItem.Icon className="h-4 w-4 text-[#00D4FF]" />
               </div>
             )}
@@ -1718,14 +1820,13 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           <button
             type="button"
             onClick={onOpenSettingsPopup}
-            className="inline-flex items-center gap-2 rounded-lg border border-[#243B5E] bg-[#091322] px-3.5 py-2 text-xs font-semibold text-[#00D4FF] hover:border-[#00D4FF]/60 hover:bg-[#13243C] min-h-[38px] cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#243B5E] bg-[#091322] px-3 py-1.5 text-xs font-semibold text-[#00D4FF] hover:border-[#00D4FF]/60 hover:bg-[#13243C] min-h-[34px] cursor-pointer"
           >
             <SlidersHorizontal className="h-3.5 w-3.5" />
             <span>Settings Menu</span>
           </button>
         </div>
 
-        {/* Full-width Active Settings Content */}
         {renderActiveSubPage(effectiveDesktopPage)}
       </div>
     </div>
