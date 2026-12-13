@@ -1,0 +1,6 @@
+{
+  "name": "Rafiqul Islam",
+  "description": "RANGPUR DEPOT web portal and mobile PWA for team hierarchy, sales, Taka Joma deposits, dues, reports, and Android app sync.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

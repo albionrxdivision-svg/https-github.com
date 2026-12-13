@@ -1,0 +1,128 @@
+{
+  "entities": {
+    "Transaction": {
+      "title": "Transaction",
+      "description": "Depot income or expense ledger entry owned by the signed-in depot user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerScope": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "type": { "type": "string", "enum": ["income", "expense"] },
+        "amount": { "type": "number" },
+        "category": { "type": "string", "maxLength": 60 },
+        "note": { "type": "string", "maxLength": 200 },
+        "date": { "type": "string", "maxLength": 20, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "account": { "type": "string", "enum": ["cash", "mobile_bank", "bank"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "ownerScope", "type", "amount", "category", "note", "date", "account", "createdAt", "updatedAt"]
+    },
+    "Member": {
+      "title": "Member",
+      "description": "Sales or distribution team member profile and territory assignment.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "designation": { "type": "string", "maxLength": 80 },
+        "market": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "depot": { "type": "string", "maxLength": 120 },
+        "zone": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "maxLength": 80 },
+        "code": { "type": "string", "maxLength": 60 },
+        "area": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 120 },
+        "address": { "type": "string", "maxLength": 200 },
+        "joiningDate": { "type": "string", "maxLength": 20 },
+        "active": { "type": "boolean" },
+        "memberCategory": { "type": "string", "maxLength": 32 },
+        "salesAmount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "designation", "market", "phone", "depot", "zone", "role", "code", "area", "email", "address", "joiningDate", "active", "memberCategory", "salesAmount", "createdAt", "updatedAt"]
+    },
+    "TakaJoma": {
+      "title": "TakaJoma",
+      "description": "Member deposit submission slip with approval workflow.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "memberId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "code": { "type": "string", "maxLength": 60 },
+        "depot": { "type": "string", "maxLength": 120 },
+        "designation": { "type": "string", "maxLength": 80 },
+        "area": { "type": "string", "maxLength": 120 },
+        "bankName": { "type": "string", "maxLength": 120 },
+        "amount": { "type": "number" },
+        "date": { "type": "string", "maxLength": 20 },
+        "note": { "type": "string", "maxLength": 250 },
+        "slipHash": { "type": "string", "maxLength": 128 },
+        "submittedByRole": { "type": "string", "maxLength": 32 },
+        "clientCreatedAtMs": { "type": "number" },
+        "approvalStatus": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED"] },
+        "reviewedAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "memberId", "name", "code", "depot", "designation", "area", "bankName", "amount", "date", "note", "slipHash", "submittedByRole", "clientCreatedAtMs", "approvalStatus", "reviewedAtMs", "createdAt", "updatedAt"]
+    },
+    "MonthlySales": {
+      "title": "MonthlySales",
+      "description": "Monthly sales record storing Sale Value (TP+VAT) and Sales TP per employee/code.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "yearMonth": { "type": "string", "minLength": 7, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}$" },
+        "code": { "type": "string", "maxLength": 60 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "designation": { "type": "string", "maxLength": 80 },
+        "area": { "type": "string", "maxLength": 120 },
+        "market": { "type": "string", "maxLength": 120 },
+        "zone": { "type": "string", "maxLength": 120 },
+        "tpSales": { "type": "number" },
+        "tpPlusVat": { "type": "number" },
+        "clientCreatedAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "yearMonth", "code", "name", "designation", "area", "market", "zone", "tpSales", "tpPlusVat", "clientCreatedAtMs", "createdAt", "updatedAt"]
+    },
+    "AppConfig": {
+      "title": "AppConfig",
+      "description": "Per-user depot app configuration documents.",
+      "type": "object",
+      "properties": {
+        "loginId": { "type": "string", "maxLength": 80 },
+        "passwordHash": { "type": "string", "maxLength": 128 },
+        "defaultPassword": { "type": "boolean" },
+        "downloadUrl": { "type": "string", "maxLength": 300 }
+      }
+    }
+  },
+  "firestore": {
+    "/users/{userId}/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/Transaction" },
+      "description": "User-scoped depot ledger income and expense entries."
+    },
+    "/users/{userId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/Member" },
+      "description": "User-scoped sales and distribution team member records."
+    },
+    "/users/{userId}/takaJoma/{depositId}": {
+      "schema": { "$ref": "#/entities/TakaJoma" },
+      "description": "User-scoped member Taka Joma deposit slips."
+    },
+    "/users/{userId}/monthlySales/{salesId}": {
+      "schema": { "$ref": "#/entities/MonthlySales" },
+      "description": "User-scoped monthly sales sheet rows."
+    },
+    "/users/{userId}/appConfig/{configId}": {
+      "schema": { "$ref": "#/entities/AppConfig" },
+      "description": "User-scoped depot configuration documents."
+    }
+  }
+}

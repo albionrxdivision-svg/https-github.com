@@ -1,0 +1,184 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidTransaction(data, userId) {
+      return data.keys().hasAll(['userId', 'ownerScope', 'type', 'amount', 'category', 'note', 'date', 'account', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'ownerScope', 'type', 'amount', 'category', 'note', 'date', 'account', 'createdAt', 'updatedAt'])
+        && data.userId is string && data.userId == userId && data.userId == request.auth.uid && data.userId.size() <= 128
+        && data.ownerScope is string && data.ownerScope.size() >= 1 && data.ownerScope.size() <= 128
+        && data.type is string && (data.type == 'income' || data.type == 'expense')
+        && data.amount is number && data.amount >= 0
+        && data.category is string && data.category.size() <= 60
+        && data.note is string && data.note.size() <= 200
+        && data.date is string && data.date.size() <= 20 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.account is string && (data.account == 'cash' || data.account == 'mobile_bank' || data.account == 'bank')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMember(data, userId) {
+      return data.keys().hasAll(['userId', 'name', 'designation', 'market', 'phone', 'depot', 'zone', 'role', 'code', 'area', 'email', 'address', 'joiningDate', 'active', 'memberCategory', 'salesAmount', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'name', 'designation', 'market', 'phone', 'depot', 'zone', 'role', 'code', 'area', 'email', 'address', 'joiningDate', 'active', 'memberCategory', 'salesAmount', 'createdAt', 'updatedAt'])
+        && data.userId is string && data.userId == userId && data.userId == request.auth.uid && data.userId.size() <= 128
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.designation is string && data.designation.size() <= 80
+        && data.market is string && data.market.size() <= 120
+        && data.phone is string && data.phone.size() <= 40
+        && data.depot is string && data.depot.size() <= 120
+        && data.zone is string && data.zone.size() <= 120
+        && data.role is string && data.role.size() <= 80
+        && data.code is string && data.code.size() <= 60
+        && data.area is string && data.area.size() <= 120
+        && data.email is string && data.email.size() <= 120
+        && data.address is string && data.address.size() <= 200
+        && data.joiningDate is string && data.joiningDate.size() <= 20
+        && data.active is bool
+        && data.memberCategory is string && data.memberCategory.size() <= 32
+        && data.salesAmount is number && data.salesAmount >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTakaJoma(data, userId) {
+      return data.keys().hasAll(['userId', 'memberId', 'name', 'code', 'depot', 'designation', 'area', 'bankName', 'amount', 'date', 'note', 'slipHash', 'submittedByRole', 'clientCreatedAtMs', 'approvalStatus', 'reviewedAtMs', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'memberId', 'name', 'code', 'depot', 'designation', 'area', 'bankName', 'amount', 'date', 'note', 'slipHash', 'submittedByRole', 'clientCreatedAtMs', 'approvalStatus', 'reviewedAtMs', 'createdAt', 'updatedAt'])
+        && data.userId is string && data.userId == userId && data.userId == request.auth.uid && data.userId.size() <= 128
+        && data.memberId is string && data.memberId.size() <= 128
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.code is string && data.code.size() <= 60
+        && data.depot is string && data.depot.size() <= 120
+        && data.designation is string && data.designation.size() <= 80
+        && data.area is string && data.area.size() <= 120
+        && data.bankName is string && data.bankName.size() <= 120
+        && data.amount is number && data.amount >= 0
+        && data.date is string && data.date.size() <= 20
+        && data.note is string && data.note.size() <= 250
+        && data.slipHash is string && data.slipHash.size() <= 128
+        && data.submittedByRole is string && data.submittedByRole.size() <= 32
+        && data.clientCreatedAtMs is number && data.clientCreatedAtMs >= 0
+        && data.approvalStatus is string && (data.approvalStatus == 'PENDING' || data.approvalStatus == 'APPROVED' || data.approvalStatus == 'REJECTED')
+        && data.reviewedAtMs is number && data.reviewedAtMs >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMonthlySales(data, userId) {
+      return data.keys().hasAll(['userId', 'yearMonth', 'code', 'name', 'designation', 'area', 'market', 'zone', 'tpSales', 'tpPlusVat', 'clientCreatedAtMs', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'yearMonth', 'code', 'name', 'designation', 'area', 'market', 'zone', 'tpSales', 'tpPlusVat', 'clientCreatedAtMs', 'createdAt', 'updatedAt'])
+        && data.userId is string && data.userId == userId && data.userId == request.auth.uid && data.userId.size() <= 128
+        && data.yearMonth is string && data.yearMonth.size() >= 7 && data.yearMonth.size() <= 10 && data.yearMonth.matches('^\\d{4}-\\d{2}$')
+        && data.code is string && data.code.size() <= 60
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.designation is string && data.designation.size() <= 80
+        && data.area is string && data.area.size() <= 120
+        && data.market is string && data.market.size() <= 120
+        && data.zone is string && data.zone.size() <= 120
+        && data.tpSales is number && data.tpSales >= 0
+        && data.tpPlusVat is number && data.tpPlusVat >= 0
+        && data.clientCreatedAtMs is number && data.clientCreatedAtMs >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /test/connection {
+      allow get: if isSignedIn();
+    }
+
+    match /users/{userId}/transactions/{transactionId} {
+      allow get: if isValidId(userId) && isValidId(transactionId) && isOwner(userId);
+      allow list: if isValidId(userId) && isOwner(userId) && resource.data.userId == request.auth.uid;
+      allow create: if isValidId(userId) && isValidId(transactionId) && isOwner(userId)
+        && isValidTransaction(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) && isValidId(transactionId) && isOwner(userId)
+        && isValidTransaction(incoming(), userId)
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['type', 'amount', 'category', 'note', 'date', 'account', 'updatedAt']);
+      allow delete: if isValidId(userId) && isValidId(transactionId) && isOwner(userId);
+    }
+
+    match /users/{userId}/members/{memberId} {
+      allow get: if isValidId(userId) && isValidId(memberId) && isOwner(userId);
+      allow list: if isValidId(userId) && isOwner(userId) && resource.data.userId == request.auth.uid;
+      allow create: if isValidId(userId) && isValidId(memberId) && isOwner(userId)
+        && isValidMember(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) && isValidId(memberId) && isOwner(userId)
+        && isValidMember(incoming(), userId)
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'designation', 'market', 'phone', 'depot', 'zone', 'role', 'code', 'area', 'email', 'address', 'joiningDate', 'active', 'memberCategory', 'salesAmount', 'updatedAt']);
+      allow delete: if isValidId(userId) && isValidId(memberId) && isOwner(userId);
+    }
+
+    match /users/{userId}/takaJoma/{depositId} {
+      allow get: if isValidId(userId) && isValidId(depositId) && isOwner(userId);
+      allow list: if isValidId(userId) && isOwner(userId) && resource.data.userId == request.auth.uid;
+      allow create: if isValidId(userId) && isValidId(depositId) && isOwner(userId)
+        && isValidTakaJoma(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) && isValidId(depositId) && isOwner(userId)
+        && isValidTakaJoma(incoming(), userId)
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && existing().approvalStatus == 'PENDING'
+        && incoming().diff(existing()).affectedKeys().hasOnly(['approvalStatus', 'reviewedAtMs', 'updatedAt']);
+      allow delete: if isValidId(userId) && isValidId(depositId) && isOwner(userId);
+    }
+
+    match /users/{userId}/monthlySales/{salesId} {
+      allow get: if isValidId(userId) && isValidId(salesId) && isOwner(userId);
+      allow list: if isValidId(userId) && isOwner(userId) && resource.data.userId == request.auth.uid;
+      allow create: if isValidId(userId) && isValidId(salesId) && isOwner(userId)
+        && isValidMonthlySales(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) && isValidId(salesId) && isOwner(userId)
+        && isValidMonthlySales(incoming(), userId)
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['yearMonth', 'code', 'name', 'designation', 'area', 'market', 'zone', 'tpSales', 'tpPlusVat', 'clientCreatedAtMs', 'updatedAt']);
+      allow delete: if isValidId(userId) && isValidId(salesId) && isOwner(userId);
+    }
+
+    match /users/{userId}/appConfig/{configId} {
+      allow get: if isValidId(userId) && isValidId(configId) && isOwner(userId);
+      allow list: if isValidId(userId) && isOwner(userId);
+      allow write: if false;
+    }
+  }
+}
