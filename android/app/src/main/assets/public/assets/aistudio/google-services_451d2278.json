@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "940516699992",
+    "project_id": "rangpur-depot",
+    "storage_bucket": "rangpur-depot.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:940516699992:android:9729cc09c2e82be7d1ff2d",
+        "android_client_info": {
+          "package_name": "Netai_Roy.apk"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBJ_bVBQ3vKCffh_9PK__DTl3w6cWrtTcc"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

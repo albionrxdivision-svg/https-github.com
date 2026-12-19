@@ -1,0 +1,19 @@
+{
+	"appId": "com.rafiqulislam.rangpurdepot",
+	"appName": "RANGPUR DEPOT",
+	"webDir": "dist",
+	"server": {
+		"androidScheme": "https",
+		"allowNavigation": [
+			"*.github.io",
+			"*.firebaseapp.com",
+			"*.web.app",
+			"*.googleapis.com",
+			"accounts.google.com"
+		]
+	},
+	"android": {
+		"allowMixedContent": false,
+		"appendUserAgent": "RangpurDepotAPK"
+	}
+}

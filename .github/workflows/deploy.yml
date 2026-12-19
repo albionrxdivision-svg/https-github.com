@@ -245,7 +245,8 @@ jobs:
             echo "- **GitHub Release APK:** ${{ github.server_url }}/${{ github.repository }}/releases/tag/latest"
             echo "- **Pages Enabled:** ${{ steps.pages_status.outputs.enabled }} (\`${{ steps.site_meta.outputs.pages_reason }}\`)"
             if [ "${{ steps.pages_status.outputs.enabled }}" != "true" ]; then
-              echo "- **Action Needed:** Go to **Settings → Pages → Build and deployment → Source** and select **GitHub Actions** (if private repo on Free plan, make repo public or enable Pages)."
+              echo "- **Action Needed:** Open [${{ github.server_url }}/${{ github.repository }}/settings/pages](${{ github.server_url }}/${{ github.repository }}/settings/pages) → **Build and deployment → Source** → select **GitHub Actions**."
+              echo "- **Private Repo?** On GitHub Free plan, GitHub Pages requires the repo to be **Public** (Settings → General → Change visibility → Public)."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -261,6 +262,12 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - name: Verify GitHub Pages Enabled
+        if: needs.build-apk.outputs.pages_enabled != 'true'
+        run: |
+          echo "::error::GitHub Pages is NOT enabled for ${{ github.repository }}. Enable it at ${{ github.server_url }}/${{ github.repository }}/settings/pages (Source: GitHub Actions). On GitHub Free, the repo must be Public."
+          exit 1
+
       - name: Deploy Website & APK Download to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
