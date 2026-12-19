@@ -86,6 +86,10 @@ jobs:
         run: |
           OWNER="${{ github.repository_owner }}"
           REPO="${{ github.event.repository.name }}"
+          DEFAULT_BRANCH="${{ github.event.repository.default_branch }}"
+          REF_NAME="${{ github.ref_name }}"
+          API_PAGES="${{ github.api_url }}/repos/${{ github.repository }}/pages"
+
           if [ -n "$CFG_BASE_URL" ]; then
             SITE_URL="${CFG_BASE_URL%/}/"
             if [ -n "$CFG_BASE_PATH" ]; then
@@ -101,28 +105,59 @@ jobs:
             BASE_PATH="/${REPO}/"
             SITE_URL="https://${OWNER}.github.io/${REPO}/"
           fi
-          DEFAULT_BRANCH="${{ github.event.repository.default_branch }}"
-          REF_NAME="${{ github.ref_name }}"
+
           IS_RELEASE="false"
           if [ "$REF_NAME" = "main" ] || [ "$REF_NAME" = "master" ] || { [ -n "$DEFAULT_BRANCH" ] && [ "$REF_NAME" = "$DEFAULT_BRANCH" ]; }; then
             IS_RELEASE="true"
           fi
+
           PAGES_ENABLED="false"
+          PAGES_REASON="unknown"
           if [ "$CFG_OUTCOME" = "success" ]; then
             PAGES_ENABLED="true"
+            PAGES_REASON="configured_by_action"
           else
-            STATUS_CODE="$(curl -s -o /dev/null -w '%{http_code}' \
+            GET_CODE="$(curl -s -o /tmp/pages_get.json -w '%{http_code}' \
               -H "Authorization: Bearer $GH_TOKEN" \
               -H "Accept: application/vnd.github+json" \
-              "${{ github.api_url }}/repos/${{ github.repository }}/pages")"
-            if [ "$STATUS_CODE" = "200" ]; then
+              "$API_PAGES")"
+            echo "GET /pages -> HTTP $GET_CODE"
+            if [ "$GET_CODE" = "200" ]; then
               PAGES_ENABLED="true"
+              PAGES_REASON="existing_pages_site"
+              if ! grep -q '"build_type"[[:space:]]*:[[:space:]]*"workflow"' /tmp/pages_get.json 2>/dev/null; then
+                PUT_CODE="$(curl -s -o /tmp/pages_put.json -w '%{http_code}' -X PUT \
+                  -H "Authorization: Bearer $GH_TOKEN" \
+                  -H "Accept: application/vnd.github+json" \
+                  -d '{"build_type":"workflow"}' \
+                  "$API_PAGES")"
+                echo "PUT /pages (switch to workflow) -> HTTP $PUT_CODE"
+              fi
+            elif [ "$IS_RELEASE" = "true" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+              POST_CODE="$(curl -s -o /tmp/pages_post.json -w '%{http_code}' -X POST \
+                -H "Authorization: Bearer $GH_TOKEN" \
+                -H "Accept: application/vnd.github+json" \
+                -d '{"build_type":"workflow"}' \
+                "$API_PAGES")"
+              echo "POST /pages (enable workflow) -> HTTP $POST_CODE"
+              if [ "$POST_CODE" = "201" ] || [ "$POST_CODE" = "204" ] || [ "$POST_CODE" = "409" ]; then
+                PAGES_ENABLED="true"
+                PAGES_REASON="enabled_via_api"
+              else
+                PAGES_REASON="api_http_${POST_CODE}"
+                cat /tmp/pages_post.json 2>/dev/null || true
+              fi
+            else
+              PAGES_REASON="non_release_branch_${REF_NAME}"
             fi
           fi
+
+          echo "branch=$REF_NAME default_branch=$DEFAULT_BRANCH is_release=$IS_RELEASE pages_enabled=$PAGES_ENABLED reason=$PAGES_REASON"
           echo "base_path=$BASE_PATH" >> "$GITHUB_OUTPUT"
           echo "site_url=$SITE_URL" >> "$GITHUB_OUTPUT"
           echo "is_release_branch=$IS_RELEASE" >> "$GITHUB_OUTPUT"
           echo "pages_enabled=$PAGES_ENABLED" >> "$GITHUB_OUTPUT"
+          echo "pages_reason=$PAGES_REASON" >> "$GITHUB_OUTPUT"
 
       - name: Check GitHub Pages Status
         id: pages_status
@@ -131,7 +166,7 @@ jobs:
             echo "enabled=true" >> "$GITHUB_OUTPUT"
           else
             echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::GitHub Pages is not enabled yet. Building standalone offline-capable Android APK artifact."
+            echo "::warning::GitHub Pages is not enabled yet (reason: ${{ steps.site_meta.outputs.pages_reason }}). Open Settings -> Pages -> Build and deployment -> Source: GitHub Actions."
           fi
 
       - name: Build Website for GitHub Pages
@@ -195,7 +230,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Upload GitHub Pages Artifact
-        if: steps.pages_status.outputs.enabled == 'true' && (steps.site_meta.outputs.is_release_branch == 'true' || github.event_name == 'workflow_dispatch')
+        if: steps.site_meta.outputs.is_release_branch == 'true' || github.event_name == 'workflow_dispatch'
         uses: actions/upload-pages-artifact@v3
         with:
           path: dist-pages
@@ -204,16 +239,24 @@ jobs:
         run: |
           {
             echo "### RANGPUR DEPOT — Build Output"
+            echo "- **Branch:** \`${{ github.ref_name }}\` (default: \`${{ github.event.repository.default_branch }}\`)"
             echo "- **Live Website Link:** ${{ steps.site_meta.outputs.site_url }}"
             echo "- **Mobile App APK (Direct Link):** ${{ steps.site_meta.outputs.site_url }}download/RangpurDepot.apk"
             echo "- **GitHub Release APK:** ${{ github.server_url }}/${{ github.repository }}/releases/tag/latest"
-            echo "- **Pages Enabled:** ${{ steps.pages_status.outputs.enabled }}"
+            echo "- **Pages Enabled:** ${{ steps.pages_status.outputs.enabled }} (\`${{ steps.site_meta.outputs.pages_reason }}\`)"
+            if [ "${{ steps.pages_status.outputs.enabled }}" != "true" ]; then
+              echo "- **Action Needed:** Go to **Settings → Pages → Build and deployment → Source** and select **GitHub Actions** (if private repo on Free plan, make repo public or enable Pages)."
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
 
   deploy-pages:
     needs: build-apk
-    if: needs.build-apk.outputs.pages_enabled == 'true' && (needs.build-apk.outputs.is_release_branch == 'true' || github.event_name == 'workflow_dispatch')
+    if: needs.build-apk.outputs.is_release_branch == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
