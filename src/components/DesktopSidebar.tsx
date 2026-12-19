@@ -3,12 +3,13 @@ import {
   BarChart3,
   Cloud,
   Download,
+  FileSpreadsheet,
+  HardDrive,
   Landmark,
   LayoutDashboard,
   LogOut,
   ReceiptText,
   Settings,
-  Smartphone,
 } from 'lucide-react';
 import { PortalTab } from '../types/depot';
 
@@ -17,8 +18,11 @@ interface DesktopSidebarProps {
   onSelectTab: (tab: PortalTab) => void;
   pendingDepositCount: number;
   cloudSynced: boolean;
+  driveConnected?: boolean;
+  driveActive?: boolean;
+  driveBusy?: boolean;
+  onOneClickDrive?: () => void;
   onOpenCloudSync: () => void;
-  onOpenMobileLogin: () => void;
   onExportBackup: () => void;
   onLogout: () => void;
 }
@@ -29,6 +33,7 @@ const SIDEBAR_ITEMS: Array<{
   Icon: React.ComponentType<{ className?: string }>;
 }> = [
   { id: 'home', label: 'Dashboard', Icon: LayoutDashboard },
+  { id: 'rangpur_report', label: 'Rangpur Depot Report', Icon: FileSpreadsheet },
   { id: 'ledger', label: 'Transaction', Icon: ReceiptText },
   { id: 'reports', label: 'Reports', Icon: BarChart3 },
   { id: 'accounts', label: 'Accounts', Icon: Landmark },
@@ -40,8 +45,11 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
   onSelectTab,
   pendingDepositCount,
   cloudSynced,
+  driveConnected = false,
+  driveActive = false,
+  driveBusy = false,
+  onOneClickDrive,
   onOpenCloudSync,
-  onOpenMobileLogin,
   onExportBackup,
   onLogout,
 }) => {
@@ -59,9 +67,6 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
         >
           <span className="block text-base font-bold tracking-tight text-[#F8FBFF] whitespace-nowrap">
             RANGPUR DEPOT
-          </span>
-          <span className="block text-[11px] font-medium text-[#738BA8] whitespace-nowrap">
-            Rafiqul Islam
           </span>
         </button>
       </div>
@@ -99,20 +104,39 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
       <div className="shrink-0 border-t border-[#1D3252] p-3 space-y-1">
         <button
           type="button"
-          onClick={onOpenMobileLogin}
-          className="w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium text-[#9CB3D1] hover:bg-[#0F1D33] hover:text-[#00D4FF] transition-colors cursor-pointer"
-        >
-          <Smartphone className="h-4 w-4 shrink-0 text-[#00D4FF]" />
-          <span className="truncate">Switch Login</span>
-        </button>
-        <button
-          type="button"
           onClick={onExportBackup}
           className="w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium text-[#9CB3D1] hover:bg-[#0F1D33] hover:text-[#00D4FF] transition-colors cursor-pointer"
         >
           <Download className="h-4 w-4 shrink-0 text-[#34F59B]" />
           <span className="truncate">Export Backup</span>
         </button>
+        {onOneClickDrive && (
+          <button
+            type="button"
+            disabled={driveBusy}
+            onClick={onOneClickDrive}
+            className="w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium text-[#9CB3D1] hover:bg-[#0F1D33] hover:text-[#F8FBFF] disabled:opacity-60 transition-colors cursor-pointer"
+          >
+            <HardDrive
+              className={`h-4 w-4 shrink-0 ${
+                driveActive
+                  ? 'text-[#34F59B]'
+                  : driveConnected
+                    ? 'text-amber-300'
+                    : 'text-[#00D4FF]'
+              }`}
+            />
+            <span className="truncate">
+              {driveBusy
+                ? 'Connecting Drive...'
+                : driveActive
+                  ? 'Google Drive Ready'
+                  : driveConnected
+                    ? 'Google Drive Saved'
+                    : '1-Click Google Drive'}
+            </span>
+          </button>
+        )}
         <button
           type="button"
           onClick={onOpenCloudSync}

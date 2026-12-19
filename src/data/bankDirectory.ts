@@ -96,6 +96,13 @@ export const DEFAULT_APP_STATE: DepotAppState = {
   },
 };
 
+export function cloneDefaultAppState(): DepotAppState {
+  if (typeof structuredClone === 'function') {
+    return structuredClone(DEFAULT_APP_STATE);
+  }
+  return JSON.parse(JSON.stringify(DEFAULT_APP_STATE)) as DepotAppState;
+}
+
 export function createSampleDepotState(selectedMonth: string, todayDate: string): DepotAppState {
   const now = Date.now();
   const sampleMembers = [
@@ -281,7 +288,7 @@ export function createSampleDepotState(selectedMonth: string, todayDate: string)
   ];
 
   return {
-    ...structuredClone(DEFAULT_APP_STATE),
+    ...cloneDefaultAppState(),
     transactions: sampleTransactions,
     members: sampleMembers,
     memberTakaJoma: sampleDeposits,

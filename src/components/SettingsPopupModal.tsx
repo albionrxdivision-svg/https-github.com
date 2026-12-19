@@ -4,7 +4,7 @@ import {
   Cloud,
   CloudOff,
   Database,
-  Globe,
+  HardDrive,
   Landmark,
   Lock,
   PhoneCall,
@@ -28,7 +28,8 @@ export interface SettingsMenuItem {
 
 export function buildSettingsMenuItems(
   appState: DepotAppState,
-  cloudUser: User | null
+  cloudUser: User | null,
+  driveConnected = false
 ): SettingsMenuItem[] {
   const salesCount = appState.members.filter((m) => !isDistributionMember(m)).length;
   const distCount = appState.members.filter((m) => isDistributionMember(m)).length;
@@ -77,18 +78,20 @@ export function buildSettingsMenuItems(
       Icon: PhoneCall,
     },
     {
-      id: 'web_portal_links',
-      label: 'Web Portal Links',
-      subtitle: 'Share member-specific web URLs',
-      badge: 'Web',
-      Icon: Globe,
-    },
-    {
       id: 'cloud_sync',
       label: 'Google Account & Auto-Sync',
       subtitle: cloudUser ? cloudUser.email || 'Connected' : 'Local mode',
       badge: cloudUser ? 'Synced' : 'Local',
       Icon: cloudUser ? Cloud : CloudOff,
+    },
+    {
+      id: 'google_drive',
+      label: 'Google Drive Storage',
+      subtitle: driveConnected
+        ? 'Drive connected · Save & restore backups'
+        : 'Store & restore depot data in Google Drive',
+      badge: driveConnected ? 'Connected' : 'Drive',
+      Icon: HardDrive,
     },
     {
       id: 'backup_restore',
@@ -111,6 +114,7 @@ interface SettingsPopupModalProps {
   isOpen: boolean;
   appState: DepotAppState;
   cloudUser: User | null;
+  driveConnected?: boolean;
   activeSubPage: SettingsSubPage;
   isSettingsTabActive: boolean;
   onSelectSubPage: (sub: Exclude<SettingsSubPage, 'main'>) => void;
@@ -121,6 +125,7 @@ export const SettingsPopupModal: React.FC<SettingsPopupModalProps> = ({
   isOpen,
   appState,
   cloudUser,
+  driveConnected = false,
   activeSubPage,
   isSettingsTabActive,
   onSelectSubPage,
@@ -137,7 +142,7 @@ export const SettingsPopupModal: React.FC<SettingsPopupModalProps> = ({
 
   if (!isOpen) return null;
 
-  const menuItems = buildSettingsMenuItems(appState, cloudUser);
+  const menuItems = buildSettingsMenuItems(appState, cloudUser, driveConnected);
 
   return (
     <div
@@ -155,7 +160,6 @@ export const SettingsPopupModal: React.FC<SettingsPopupModalProps> = ({
         <div className="flex h-[48px] items-center justify-between gap-3 border-b border-[#1D3252] bg-[#070E1A] px-3.5 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <h2 className="text-sm font-bold text-[#F8FBFF]">Settings</h2>
-            <span className="truncate text-[11px] text-[#738BA8]">· Depot Configuration</span>
           </div>
           <button
             type="button"

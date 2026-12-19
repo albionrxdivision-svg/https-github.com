@@ -1,10 +1,13 @@
 import React, { useEffect } from 'react';
 import {
+  Briefcase,
   Building2,
   Calendar,
   ChevronRight,
+  Compass,
   FileSpreadsheet,
   Globe,
+  Landmark,
   MapPin,
   Percent,
   UserCheck,
@@ -19,6 +22,8 @@ export interface ReportMenuItem {
   shortLabel: string;
   subtitle: string;
   Icon: React.ComponentType<{ className?: string }>;
+  badgeClass?: string;
+  iconColorClass?: string;
 }
 
 export const REPORT_CATEGORIES: ReportMenuItem[] = [
@@ -37,6 +42,13 @@ export const REPORT_CATEGORIES: ReportMenuItem[] = [
     Icon: UserCheck,
   },
   {
+    id: 'depot_wise',
+    title: 'Depot Wise Report',
+    shortLabel: 'Depot Wise',
+    subtitle: 'Consolidated sales, deposits, and dues by depot',
+    Icon: Landmark,
+  },
+  {
     id: 'asm_depot_wise',
     title: 'ASM Depot Wise Report',
     shortLabel: 'ASM Depot',
@@ -51,11 +63,31 @@ export const REPORT_CATEGORIES: ReportMenuItem[] = [
     Icon: Users,
   },
   {
+    id: 'rsm_wise',
+    title: 'RSM Area Report',
+    shortLabel: 'RSM',
+    subtitle: 'Area-wise sales, deposit & dues by RSM / Zonal',
+    Icon: Briefcase,
+    iconColorClass: 'text-rose-300',
+    badgeClass: 'border border-rose-400/60 bg-[#54162C] text-rose-200',
+  },
+  {
+    id: 'rsc_wise',
+    title: 'RSC Area Report',
+    shortLabel: 'RSC',
+    subtitle: 'Area-wise sales, deposit & dues by RSC',
+    Icon: Compass,
+    iconColorClass: 'text-cyan-300',
+    badgeClass: 'border border-cyan-400/60 bg-[#0B4354] text-cyan-200',
+  },
+  {
     id: 'am_wise',
-    title: 'RSM / RSC / AM Area Report',
-    shortLabel: 'RSM/RSC/AM',
-    subtitle: 'Area-wise sales, deposit & dues by role',
+    title: 'AM Area Report',
+    shortLabel: 'AM',
+    subtitle: 'Area-wise sales, deposit & dues by Area Manager',
     Icon: MapPin,
+    iconColorClass: 'text-amber-300',
+    badgeClass: 'border border-amber-400/60 bg-[#4A2F08] text-amber-200',
   },
   {
     id: 'region_wise',
@@ -146,7 +178,7 @@ export const ReportsPopupModal: React.FC<ReportsPopupModalProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => onSelectCategory(item.id)}
-                className={`flex w-full items-center justify-between gap-3 px-3.5 py-2 text-left transition-colors min-h-[42px] cursor-pointer ${
+                className={`flex w-full items-center justify-between gap-3 px-3.5 py-2 text-left transition-colors min-h-[44px] cursor-pointer ${
                   isSelected
                     ? 'bg-[#132642] text-[#00D4FF]'
                     : 'hover:bg-[#0F1E34] text-[#F8FBFF]'
@@ -154,12 +186,20 @@ export const ReportsPopupModal: React.FC<ReportsPopupModalProps> = ({
               >
                 <div className="flex items-center gap-2.5 min-w-0">
                   <div className="flex h-7 w-7 items-center justify-center rounded-md border border-[#243B5E] bg-[#0E1B2E] shrink-0">
-                    <Icon className="h-3.5 w-3.5 text-[#00D4FF]" />
+                    <Icon className={`h-3.5 w-3.5 ${item.iconColorClass || 'text-[#00D4FF]'}`} />
                   </div>
-                  <p className="truncate text-xs sm:text-sm font-medium">{item.title}</p>
+                  <div className="min-w-0">
+                    <p className="truncate text-xs sm:text-sm font-medium">{item.title}</p>
+                  </div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
-                  <span className="hidden sm:inline text-[11px] text-[#738BA8]">{item.shortLabel}</span>
+                  {item.badgeClass ? (
+                    <span className={`rounded px-2 py-0.5 text-[10px] font-bold ${item.badgeClass}`}>
+                      {item.shortLabel}
+                    </span>
+                  ) : (
+                    <span className="hidden sm:inline text-[11px] text-[#738BA8]">{item.shortLabel}</span>
+                  )}
                   <ChevronRight className="h-3.5 w-3.5 text-[#657D9D]" />
                 </div>
               </button>

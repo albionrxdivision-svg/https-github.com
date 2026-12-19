@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Banknote, Landmark, Smartphone, X } from 'lucide-react';
+import { Banknote, Landmark, Smartphone, Trash2, X } from 'lucide-react';
 import {
   AccountsBreakdownSummary,
   HisabTransaction,
@@ -15,12 +15,16 @@ interface AccountsTabProps {
   accountsBreakdown: AccountsBreakdownSummary;
   transactions: HisabTransaction[];
   submissions: MemberTakaJoma[];
+  onDeleteTransaction?: (id: string) => Promise<void>;
+  onDeleteDeposit?: (id: string) => Promise<void>;
 }
 
 export const AccountsTab: React.FC<AccountsTabProps> = ({
   accountsBreakdown,
   transactions,
   submissions,
+  onDeleteTransaction,
+  onDeleteDeposit,
 }) => {
   const [selectedMethod, setSelectedMethod] = useState<string | null>(null);
 
@@ -29,6 +33,8 @@ export const AccountsTab: React.FC<AccountsTabProps> = ({
     const seenSubIds = new Set<string>();
     const list: Array<{
       id: string;
+      txId?: string;
+      depositId?: string;
       date: string;
       title: string;
       subtitle: string;
@@ -50,8 +56,13 @@ export const AccountsTab: React.FC<AccountsTabProps> = ({
           : classifyPaymentMethodLabel(`${tx.note || ''} ${tx.category || ''}`);
 
       if (resolved.channelLabel === selectedMethod) {
+        const linkedDepositId = tx.id.startsWith('taka_joma_')
+          ? tx.id.replace('taka_joma_', '')
+          : undefined;
         list.push({
           id: tx.id,
+          txId: tx.id,
+          depositId: linkedDepositId,
           date: tx.date || '',
           title: tx.category || (tx.type === 'expense' ? 'Expense' : 'Income'),
           subtitle: tx.note || tx.account,
@@ -69,6 +80,7 @@ export const AccountsTab: React.FC<AccountsTabProps> = ({
       if (resolved.channelLabel === selectedMethod) {
         list.push({
           id: `dep_${dep.id}`,
+          depositId: dep.id,
           date: dep.date || '',
           title: `${dep.name} (${dep.code || 'Member'})`,
           subtitle: dep.note || dep.bankName || 'Taka Joma',
@@ -80,6 +92,16 @@ export const AccountsTab: React.FC<AccountsTabProps> = ({
 
     return list.sort((a, b) => b.date.localeCompare(a.date));
   }, [selectedMethod, transactions, submissions]);
+
+  const handleDeleteEntry = async (entry: (typeof methodEntries)[number]) => {
+    if (entry.depositId && onDeleteDeposit) {
+      await onDeleteDeposit(entry.depositId);
+      return;
+    }
+    if (entry.txId && onDeleteTransaction) {
+      await onDeleteTransaction(entry.txId);
+    }
+  };
 
   return (
     <div className="w-full">
@@ -257,20 +279,33 @@ export const AccountsTab: React.FC<AccountsTabProps> = ({
             <div className="mt-3 divide-y divide-[#172842]">
               {methodEntries.map((entry) => (
                 <div key={entry.id} className="flex items-center justify-between gap-3 py-3 text-sm">
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1">
                     <p className="truncate font-medium text-[#F8FBFF]">{entry.title}</p>
                     <p className="truncate text-xs text-[#9CB3D1]">
                       {formatDisplayDate(entry.date)} · {entry.subtitle}
                     </p>
                   </div>
-                  <p
-                    className={`font-mono-num font-semibold shrink-0 ${
-                      entry.isIncome ? 'text-[#34F59B]' : 'text-[#FB7185]'
-                    }`}
-                  >
-                    {entry.isIncome ? '+' : '-'}
-                    {formatTaka(entry.amount)}
-                  </p>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <p
+                      className={`font-mono-num font-semibold ${
+                        entry.isIncome ? 'text-[#34F59B]' : 'text-[#FB7185]'
+                      }`}
+                    >
+                      {entry.isIncome ? '+' : '-'}
+                      {formatTaka(entry.amount)}
+                    </p>
+                    {((entry.depositId && onDeleteDeposit) || (entry.txId && onDeleteTransaction)) && (
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteEntry(entry)}
+                        aria-label={`Delete ${entry.title}`}
+                        title="Delete entry"
+                        className="rounded-md p-1.5 text-[#738BA8] hover:text-[#FB7185] cursor-pointer"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>

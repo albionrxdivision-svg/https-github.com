@@ -1,4 +1,4 @@
-export type PortalTab = 'home' | 'ledger' | 'reports' | 'accounts' | 'settings';
+export type PortalTab = 'home' | 'rangpur_report' | 'ledger' | 'reports' | 'accounts' | 'settings';
 
 export type SettingsSubPage =
   | 'main'
@@ -8,16 +8,19 @@ export type SettingsSubPage =
   | 'sales_upload'
   | 'online_payment'
   | 'voice_call_center'
-  | 'web_portal_links'
   | 'cloud_sync'
+  | 'google_drive'
   | 'backup_restore'
   | 'security';
 
 export type ReportCategory =
   | 'monthly'
   | 'mpo_wise'
+  | 'depot_wise'
   | 'asm_depot_wise'
   | 'asm_name_wise'
+  | 'rsm_wise'
+  | 'rsc_wise'
   | 'am_wise'
   | 'region_wise'
   | 'da_commission'
@@ -159,6 +162,15 @@ export interface MemberSalesDuesSummary {
   dues: number;
   advance: number;
   collectionPercent: number;
+  directUploadedTpSales?: number;
+  directTotalSales?: number;
+  directApprovedJoma?: number;
+  directPendingJoma?: number;
+  isHierarchyRollup?: boolean;
+  rawApprovedJoma?: number;
+  priorUnpaidDues?: number;
+  settledPriorFromMonth?: number;
+  settledFromLaterMonths?: number;
 }
 
 export interface GroupedReportRow {
@@ -258,3 +270,86 @@ export interface VoiceCallCenterPrefs {
   selectedVoice: VoiceAgentId;
   callStatuses: Record<string, CallQueueStatus>;
 }
+
+export type DepotSheetSubTab = 'employee_dues' | 'day_wise_collection' | 'date_wise_log';
+
+export interface EmployeeSheetAdjustment {
+  openingBalance?: number;
+  returnAmt?: number;
+  salaryAmt?: number;
+  settlementAmt?: number;
+  othersAmt?: number;
+}
+
+export type DepotDetailRowKind = 'member' | 'area_subtotal' | 'region_subtotal';
+
+export interface DepotDetailEmployeeRow {
+  rowKey: string;
+  rowKind: DepotDetailRowKind;
+  memberId: string;
+  code: string;
+  name: string;
+  designation: string;
+  area: string;
+  regionName: string;
+  depot: string;
+  openingBalance: number;
+  carriedOpeningBalance?: number;
+  sales: number;
+  total: number;
+  returnAmt: number;
+  salaryAmt: number;
+  settlementAmt: number;
+  othersAmt: number;
+  bankCollection: number;
+  rawBankCollection?: number;
+  sentToPriorDues?: number;
+  receivedFromLaterMonths?: number;
+  duesBalance: number;
+  dailyAmounts: Record<string, number>;
+}
+
+export interface DepotDetailDateColumn {
+  isoDate: string;
+  label: string;
+}
+
+export interface DepotDetailDateLogRow {
+  id: string;
+  isoDate: string;
+  displayDate: string;
+  bankAndBranch: string;
+  regionName: string;
+  amount: number;
+  code: string;
+  profile: string;
+  remarks: string;
+  approvalStatus?: TakaJomaStatus;
+  bandIndex: number;
+  showDateLabel: boolean;
+}
+
+export interface DepotDetailReportData {
+  depotKey: string;
+  depotDisplayName: string;
+  periodTitle: string;
+  shortPeriodTitle: string;
+  rows: DepotDetailEmployeeRow[];
+  regionSummaryRows: DepotDetailEmployeeRow[];
+  dateColumns: DepotDetailDateColumn[];
+  allDateTotals: Record<string, number>;
+  grandTotalCollection: number;
+  totalOpeningBalance: number;
+  totalSales: number;
+  totalCombined: number;
+  totalReturn: number;
+  totalSalary: number;
+  totalSettlement: number;
+  totalOthers: number;
+  totalDuesBalance: number;
+  dateLogRows: DepotDetailDateLogRow[];
+  pendingCount: number;
+  pendingAmount: number;
+  availableDepots: Array<{ key: string; label: string }>;
+}
+

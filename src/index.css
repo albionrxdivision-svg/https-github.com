@@ -15,6 +15,7 @@
 
   body {
     margin: 0;
+    min-height: 100vh;
     min-height: 100dvh;
     background-color: #070E1A;
     color: #F8FBFF;
@@ -44,6 +45,130 @@
     color: #0f172a !important;
     border-color: #cbd5e1 !important;
   }
+}
+
+@keyframes popupBackdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes popupBackdropOut {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes popupCardIn {
+  0% {
+    opacity: 0;
+    transform: translateY(16px) scale(0.86);
+  }
+  65% {
+    opacity: 1;
+    transform: translateY(-4px) scale(1.03);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes popupCardOut {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(8px) scale(0.92);
+  }
+}
+
+@keyframes popupIconPop {
+  0% {
+    opacity: 0;
+    transform: scale(0.4) rotate(-14deg);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.12) rotate(4deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+@keyframes popupRingPulse {
+  0% {
+    opacity: 0.75;
+    transform: scale(0.85);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.48);
+  }
+}
+
+@keyframes popupCheckDraw {
+  0% {
+    stroke-dashoffset: 32;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes popupProgressShrink {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+.popup-backdrop-in {
+  animation: popupBackdropIn 0.2s ease-out forwards;
+}
+
+.popup-backdrop-out {
+  animation: popupBackdropOut 0.2s ease-in forwards;
+}
+
+.popup-card-in {
+  animation: popupCardIn 0.34s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.popup-card-out {
+  animation: popupCardOut 0.18s ease-in forwards;
+}
+
+.popup-icon-pop {
+  animation: popupIconPop 0.42s cubic-bezier(0.22, 1, 0.36, 1) 0.08s both;
+}
+
+.popup-ring-pulse {
+  animation: popupRingPulse 0.9s ease-out 0.12s both;
+}
+
+.popup-check-draw {
+  stroke-dasharray: 32;
+  stroke-dashoffset: 32;
+  animation: popupCheckDraw 0.36s ease-out 0.22s forwards;
+}
+
+.popup-progress-shrink {
+  animation-name: popupProgressShrink;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
 }
 
 @media (prefers-reduced-motion: reduce) {

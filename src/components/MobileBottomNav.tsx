@@ -1,5 +1,5 @@
 import React from 'react';
-import { BarChart3, Home, Landmark, ReceiptText, Settings } from 'lucide-react';
+import { BarChart3, FileSpreadsheet, Home, Landmark, ReceiptText, Settings } from 'lucide-react';
 import { PortalTab } from '../types/depot';
 
 interface MobileBottomNavProps {
@@ -11,9 +11,11 @@ interface MobileBottomNavProps {
 const MOBILE_TABS: Array<{
   id: PortalTab;
   label: string;
+  title?: string;
   Icon: React.ComponentType<{ className?: string }>;
 }> = [
   { id: 'home', label: 'Home', Icon: Home },
+  { id: 'rangpur_report', label: 'Rangpur', title: 'Rangpur Depot Report', Icon: FileSpreadsheet },
   { id: 'ledger', label: 'Transaction', Icon: ReceiptText },
   { id: 'reports', label: 'Reports', Icon: BarChart3 },
   { id: 'accounts', label: 'Accounts', Icon: Landmark },
@@ -30,13 +32,14 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
       aria-label="Mobile navigation"
       className="no-print md:hidden fixed bottom-0 left-0 right-0 z-40 border-t border-[#1D3252] bg-[#070E1A]/95 backdrop-blur-md pb-safe"
     >
-      <div className="mx-auto grid grid-cols-5 h-[58px] items-center">
-        {MOBILE_TABS.map(({ id, label, Icon }) => {
+      <div className="mx-auto grid grid-cols-6 h-[58px] items-center">
+        {MOBILE_TABS.map(({ id, label, title, Icon }) => {
           const isActive = activeTab === id;
           return (
             <button
               key={id}
               type="button"
+              title={title || label}
               onClick={() => onSelectTab(id)}
               className={`relative flex flex-col items-center justify-center min-h-[44px] min-w-[44px] px-1 transition-colors cursor-pointer ${
                 isActive ? 'text-[#00D4FF]' : 'text-[#8FA8C8] hover:text-[#F8FBFF]'

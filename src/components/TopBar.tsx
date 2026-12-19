@@ -1,5 +1,5 @@
 import React from 'react';
-import { LogOut, Smartphone } from 'lucide-react';
+import { LogOut } from 'lucide-react';
 import { PortalTab } from '../types/depot';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -7,12 +7,12 @@ interface TopBarProps {
   activeTab: PortalTab;
   onSelectTab: (tab: PortalTab) => void;
   onExportBackup: () => void;
-  onOpenMobileLogin: () => void;
   onLogout: () => void;
 }
 
 const TAB_TITLES: Record<PortalTab, string> = {
   home: 'Dashboard',
+  rangpur_report: 'Rangpur Depot Report',
   ledger: 'Transaction',
   reports: 'Reports',
   accounts: 'Accounts',
@@ -23,7 +23,6 @@ export const TopBar: React.FC<TopBarProps> = ({
   activeTab,
   onSelectTab,
   onExportBackup,
-  onOpenMobileLogin,
   onLogout,
 }) => {
   return (
@@ -47,14 +46,6 @@ export const TopBar: React.FC<TopBarProps> = ({
 
         {/* Actions */}
         <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={onOpenMobileLogin}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#243B5E] bg-[#0E1B2E] px-2.5 py-1.5 text-xs font-medium text-[#D4E2F4] hover:border-[#00D4FF]/50 hover:text-[#00D4FF] min-h-[34px] cursor-pointer"
-          >
-            <Smartphone className="h-3.5 w-3.5 text-[#00D4FF]" />
-            <span className="hidden sm:inline">Switch Login</span>
-          </button>
           <PWAInstallButton
             onFallbackAction={onExportBackup}
             fallbackLabel="Export Backup"

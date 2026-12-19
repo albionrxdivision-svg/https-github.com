@@ -62,10 +62,12 @@ service cloud.firestore {
              data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
              data.active is bool &&
              (!('designation' in data) || (data.designation is string && data.designation.size() <= 100)) &&
+             (!('role' in data) || (data.role is string && data.role.size() <= 100)) &&
              (!('phone' in data) || (data.phone is string && data.phone.size() <= 40)) &&
              (!('depot' in data) || (data.depot is string && data.depot.size() <= 100)) &&
              (!('code' in data) || (data.code is string && data.code.size() <= 50)) &&
              (!('area' in data) || (data.area is string && data.area.size() <= 100)) &&
+             (!('market' in data) || (data.market is string && data.market.size() <= 100)) &&
              (!('clientCreatedAtMs' in data) || (data.clientCreatedAtMs is number && data.clientCreatedAtMs >= 0)) &&
              (!('passwordHash' in data) || (
                data.passwordHash is string &&
@@ -107,6 +109,10 @@ service cloud.firestore {
              (data.code.size() > 0 || data.name.size() > 0) &&
              data.tpSales is number && data.tpSales >= 0 && data.tpSales <= 1000000000 &&
              data.tpPlusVat is number && data.tpPlusVat >= 0 && data.tpPlusVat <= 1000000000 &&
+             (!('designation' in data) || (data.designation is string && data.designation.size() <= 100)) &&
+             (!('area' in data) || (data.area is string && data.area.size() <= 100)) &&
+             (!('market' in data) || (data.market is string && data.market.size() <= 100)) &&
+             (!('zone' in data) || (data.zone is string && data.zone.size() <= 100)) &&
              (!('clientCreatedAtMs' in data) || (data.clientCreatedAtMs is number && data.clientCreatedAtMs >= 0));
     }
 
@@ -205,7 +211,7 @@ service cloud.firestore {
                          incoming().userId == request.auth.uid &&
                          incoming().keys().hasAll(['userId', 'name', 'active', 'createdAt', 'updatedAt']) &&
                          incoming().keys().hasOnly([
-                           'userId', 'name', 'designation', 'phone', 'depot', 'code', 'area',
+                           'userId', 'name', 'designation', 'role', 'phone', 'depot', 'code', 'area', 'market',
                            'active', 'clientCreatedAtMs', 'passwordHash', 'defaultPassword',
                            'email', 'address', 'joiningDate', 'salesAmount', 'memberCategory',
                            'createdAt', 'updatedAt'
@@ -224,7 +230,7 @@ service cloud.firestore {
                          incoming().updatedAt is timestamp &&
                          incoming().updatedAt <= request.time &&
                          incoming().diff(existing()).affectedKeys().hasOnly([
-                           'name', 'designation', 'phone', 'depot', 'code', 'area',
+                           'name', 'designation', 'role', 'phone', 'depot', 'code', 'area', 'market',
                            'active', 'clientCreatedAtMs', 'passwordHash', 'defaultPassword',
                            'email', 'address', 'joiningDate', 'salesAmount', 'memberCategory',
                            'updatedAt'
@@ -283,7 +289,7 @@ service cloud.firestore {
                            'tpSales', 'tpPlusVat', 'createdAt', 'updatedAt'
                          ]) &&
                          incoming().keys().hasOnly([
-                           'userId', 'yearMonth', 'code', 'name',
+                           'userId', 'yearMonth', 'code', 'name', 'designation', 'area', 'market', 'zone',
                            'tpSales', 'tpPlusVat', 'clientCreatedAtMs', 'createdAt', 'updatedAt'
                          ]) &&
                          isValidMonthlySales(incoming()) &&
@@ -300,7 +306,7 @@ service cloud.firestore {
                          incoming().updatedAt is timestamp &&
                          incoming().updatedAt <= request.time &&
                          incoming().diff(existing()).affectedKeys().hasOnly([
-                           'yearMonth', 'code', 'name',
+                           'yearMonth', 'code', 'name', 'designation', 'area', 'market', 'zone',
                            'tpSales', 'tpPlusVat', 'clientCreatedAtMs', 'updatedAt'
                          ]);
 
